@@ -38,6 +38,15 @@ short, factual, and reproducible.
   no serial data. No successful flash or hardware-runtime verification is
   claimed. Firmware behavior, support classifications, and manual are unchanged;
   native protocol tests are outside this website-only change.
+- Rebased onto `origin/main`, merged with `--no-ff` as `a0ca66e`, and pushed.
+  Firebase Hosting released 54 files. Live HTML/CSS/main/model script bytes
+  match the reviewed files at `https://bleep.hml.tech`. Production browser
+  checks confirm deferred 3D requests, stable preview height, skip-link focus,
+  Space-on-release, scheduler fallback, no-JavaScript navigation, independent
+  Stone/Blue finishes, and a direct button click with automatic return.
+  Live responsive layouts, Axe, and JavaScript/CSP checks pass; the live mobile
+  screenshot was visually reviewed. Repository artifact and whitespace checks
+  pass (441 tracked files).
 
 ### 2026-09-06: Finish swatches and illustrated action-button push
 
