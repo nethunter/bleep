@@ -5,6 +5,40 @@ short, factual, and reproducible.
 
 ## Current status
 
+### 2026-09-07: Modern web guidance audit
+
+- Reviewed the standalone September marketing-website tranche with the requested
+  `modern-web-guidance` skill and its accessibility/performance guides. Deferred
+  the optional Three.js/model import until the preview is within 120 px of the
+  viewport, retaining the poster and Save-Data fallback. Split large binary STL
+  decoding into chunks with `scheduler.yield()` and a `setTimeout` fallback.
+- Reserved the final preview/control footprint before loading: the phone stage
+  now remains 730 px high instead of growing from 580 to 730 px. Critical local
+  heading/body fonts are preloaded. A small-button ray test rejects misses
+  before testing detailed enclosure geometry, while preserving back occlusion.
+  The same local synthetic 60-event hover sample fell from 394.2 to 3.8 ms.
+  These are local measurements, not field Core Web Vitals or phone timings.
+- Made skip-link destinations focusable, separated model instructions from its
+  accessible name, added contrasting model/control focus outlines and a table
+  caption, and aligned keyboard Space activation with key release. Clicking the
+  actual button still plays one push and automatic return, with no separate
+  Press control and no effect on the screen tour.
+- Chrome checks verify zero model/Three.js requests while the preview is outside
+  the preload margin, loading on approach, stable dimensions, skip-link focus,
+  keyboard activation, scheduler fallback, no-JavaScript navigation, menu Escape,
+  independent finishes, actual button clicks, rotation, and back occlusion.
+  All five screen chapters, pause/resume, offscreen pause, reduced motion, and
+  failed optional-tour fallback pass under the hosting CSP. Layout fits at
+  320/390/768/1024/1440 px. Desktop/mobile screenshots were visually inspected;
+  automated Axe checks on the homepage and compatibility page and JavaScript
+  error capture are clean. Physical mobile and screen-reader checks remain open.
+- Full Montserrat `bleep` compiled in the main checkout: 147,116 bytes RAM and
+  2,034,684 bytes flash. The required main-checkout upload attempt failed:
+  PlatformIO selected `/dev/cu.usbmodem0123456789A1`, but the ESP32-C3 returned
+  no serial data. No successful flash or hardware-runtime verification is
+  claimed. Firmware behavior, support classifications, and manual are unchanged;
+  native protocol tests are outside this website-only change.
+
 ### 2026-09-06: Finish swatches and illustrated action-button push
 
 - Added independent body swatches (Ivory, Graphite, Sand, Stone, Orange) and

@@ -1,5 +1,10 @@
 import * as THREE from "./assets/vendor/three.module.min.js";
 
+async function yieldToBrowser() {
+  if (globalThis.scheduler?.yield) await globalThis.scheduler.yield();
+  else await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 // Binary STL exports share the assembly coordinates in hardware/Bleep Remote.step.
 async function loadPart(name, material) {
   const response = await fetch(
@@ -24,6 +29,8 @@ async function loadPart(name, material) {
         normals[index] = data.getFloat32(offset + axis * 4, true);
       }
     }
+    // Large shell meshes should not hold up input while their STL is decoded.
+    if ((face + 1) % 4096 === 0) await yieldToBrowser();
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
@@ -220,10 +227,8 @@ export async function mountProduct(wrap) {
     scene.add(fill);
     const canvas = renderer.domElement;
     canvas.setAttribute("role", "img");
-    canvas.setAttribute(
-      "aria-label",
-      "Interactive 3D Ble(e)p. Drag or use arrow keys to rotate. Click the side button, or press Enter or Space, to press it. Home resets the view.",
-    );
+    canvas.setAttribute("aria-label", "Interactive 3D Ble(e)p");
+    canvas.setAttribute("aria-describedby", "model-instructions");
     canvas.tabIndex = 0;
     let pressTarget = 0;
     let pressDepth = 0;
@@ -321,7 +326,7 @@ export async function mountProduct(wrap) {
     canvas.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
-        if (!event.repeat) activateAction();
+        if (event.key === "Enter" && !event.repeat) activateAction();
         return;
       }
       if (
@@ -337,6 +342,12 @@ export async function mountProduct(wrap) {
       if (event.key === "ArrowUp") target.x = Math.max(-0.65, target.x - 0.15);
       if (event.key === "ArrowDown") target.x = Math.min(0.65, target.x + 0.15);
       requestDraw();
+    });
+    canvas.addEventListener("keyup", (event) => {
+      if (event.key === " ") {
+        event.preventDefault();
+        activateAction();
+      }
     });
     let drag = null;
     const raycaster = new THREE.Raycaster();
@@ -359,6 +370,9 @@ export async function mountProduct(wrap) {
           -((event.clientY + dy - rect.top) / rect.height) * 2 + 1,
         );
         raycaster.setFromCamera(pointer, camera);
+        // Reject misses against the tiny button before testing the detailed
+        // enclosure meshes. Occlusion is still checked for actual button hits.
+        if (!raycaster.intersectObject(actionMesh, false).length) continue;
         if (
           raycaster.intersectObjects(group.children, false)[0]?.object ===
           actionMesh
