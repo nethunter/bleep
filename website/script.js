@@ -115,9 +115,17 @@ brightness?.addEventListener("input", () => {
 // The poster and all marketing content work before, or without, WebGL.
 const model = document.querySelector("[data-model-wrap]");
 if (model && !navigator.connection?.saveData) {
-  import("./product-model.js?v=20260906-8")
-    .then((module) => module.mountProduct(model))
-    .catch(() => {
-      document.querySelector("[data-model-controls]").hidden = true;
-    });
+  const previewObserver = new IntersectionObserver(
+    (entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      previewObserver.disconnect();
+      import("./product-model.js?v=20260907-1")
+        .then((module) => module.mountProduct(model))
+        .catch(() => {
+          document.querySelector("[data-model-controls]").hidden = true;
+        });
+    },
+    { rootMargin: "120px 0px" },
+  );
+  previewObserver.observe(model);
 }

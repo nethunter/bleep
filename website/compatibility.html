@@ -21,9 +21,23 @@
     <meta property="og:url" content="https://bleep.hml.tech/compatibility" />
     <title>Device compatibility — Ble(e)p</title>
     <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+    <link
+      rel="preload"
+      href="assets/fonts/archivo-black-400.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="assets/fonts/manrope-400.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <link rel="stylesheet" href="assets/fonts/fonts.css?v=20260906-1" />
-    <link rel="stylesheet" href="styles.css?v=20260906-8" />
-    <script src="script.js?v=20260906-3" defer></script>
+    <link rel="stylesheet" href="styles.css?v=20260907-1" />
+    <script src="script.js?v=20260907-1" defer></script>
   </head>
   <body class="compatibility-page">
     <a class="skip-link" href="#main">Skip to compatibility matrix</a>
@@ -52,7 +66,7 @@
       </nav>
     </header>
 
-    <main id="main">
+    <main id="main" tabindex="-1">
       <section class="compat-hero">
         <div class="compat-scan" aria-hidden="true"></div>
         <div class="compat-intro reveal">
@@ -138,6 +152,9 @@
 
         <div class="matrix-wrap reveal">
           <table class="compat-matrix">
+            <caption class="sr-only">
+              Device compatibility, observed behavior, and remaining checks
+            </caption>
             <thead>
               <tr>
                 <th scope="col">Device / path</th>

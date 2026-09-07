@@ -30,7 +30,7 @@ finished-product availability.
   brightness preview, model-specific compatibility links, build CTA, and FAQ.
 - `styles.css`: shared responsive marketing and compatibility design.
 - `script.js`: navigation, finite user-started sequence playback, brightness
-  preview, and optional model loading. Reduced motion shows the final sequence
+  preview, and model loading within 120 px of the viewport. Reduced motion shows the final sequence
   state immediately; each step remains individually selectable.
 - `screen-tour.js`: five automatically cycling firmware-screen chapters
   (Sequences, Lighting, Cameras, Audio, Motion), illustrative tap pulses, and
@@ -155,3 +155,25 @@ reconnect/shutter evidence; other Pixel models remain unverified. Manufacturer
 camera-setting links support only the volume-key convention, not Ble(e)p BLE
 pairing, reconnect, video behavior, or exact-model compatibility. Support
 classifications, firmware, and manual content are unchanged.
+
+### Modern web guidance review (2026-09-07)
+
+Applied the skill's accessibility and performance guides to the static site.
+The 3D preview reserves its complete layout before loading, defers its optional
+modules/geometry until near the viewport, and yields between large STL chunks.
+`scheduler.yield()` uses a small `setTimeout` fallback. Critical local heading
+and body fonts are preloaded. Button hit testing first rejects misses against
+the small button mesh before checking the detailed enclosure for occlusion.
+
+Skip links move keyboard focus to the main content. The canvas has a short
+accessible name, separately associated instructions, and a contrasting focus
+outline; Enter activates on keydown and Space on keyup. The compatibility table
+has a screen-reader caption. Existing no-JavaScript navigation, poster fallback,
+Save-Data behavior, and reduced-motion controls remain in place.
+
+Local Chrome checks measured a fixed 730 px phone preview before/after loading
+(previously 580 to 730 px), zero 3D requests outside the preload margin, and
+3.8 ms for a synthetic 60-event hover sample (previously 394.2 ms). These are
+local regression measurements, not real-user Core Web Vitals. Automated Axe
+checks and responsive layouts passed; manual screen-reader and physical-phone
+verification remain separate checks.

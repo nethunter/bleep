@@ -21,9 +21,23 @@
     <meta property="og:url" content="https://bleep.hml.tech/" />
     <title>Ble(e)p — Your studio. On cue.</title>
     <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+    <link
+      rel="preload"
+      href="assets/fonts/archivo-black-400.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="assets/fonts/manrope-400.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <link rel="stylesheet" href="assets/fonts/fonts.css?v=20260906-1" />
-    <link rel="stylesheet" href="styles.css?v=20260906-8" />
-    <script src="script.js?v=20260906-8" defer></script>
+    <link rel="stylesheet" href="styles.css?v=20260907-1" />
+    <script src="script.js?v=20260907-1" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -49,7 +63,7 @@
         >
       </nav>
     </header>
-    <main id="main">
+    <main id="main" tabindex="-1">
       <section class="hero" id="top">
         <div class="hero-copy">
           <p class="eyebrow">
@@ -83,6 +97,11 @@
             <i></i><i></i><i></i>
           </div>
           <p class="stage-tag">MEET YOUR NEW<br />STUDIO SIDEKICK.</p>
+          <p class="sr-only" id="model-instructions">
+            Drag or use arrow keys to rotate. Click the top-right button, or use
+            Enter or Space while the model is focused, to see it push and
+            release. Home resets the view.
+          </p>
           <div class="model-wrap" data-model-wrap>
             <img
               class="model-poster"
