@@ -224,6 +224,57 @@ void test_canon_smartphone_handshake_and_record_protocol() {
   TEST_ASSERT_EQUAL_UINT8_ARRAY(expectedStart, start.bytes,
                                 sizeof(expectedStart));
   TEST_ASSERT_EQUAL_UINT8_ARRAY(expectedStop, stop.bytes, sizeof(expectedStop));
+
+  canon_ble::PostPairModelName model;
+  const uint8_t r6m3Chunk1[] = {
+      0x01, 'C', 'a', 'n', 'o', 'n', ' ', 'E', 'O', 'S', ' ',
+      'R', '6', ' ', 'M', 'a', 'r', 'k', ' ', 'I'};
+  const uint8_t r6m3Chunk2[] = {
+      0x02, 'I', 'I', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  TEST_ASSERT_TRUE(canon_ble::appendPostPairModelName(
+      model, 0x06, r6m3Chunk1, sizeof(r6m3Chunk1)));
+  TEST_ASSERT_FALSE(model.complete);
+  TEST_ASSERT_TRUE(canon_ble::appendPostPairModelName(
+      model, 0x07, r6m3Chunk2, sizeof(r6m3Chunk2)));
+  TEST_ASSERT_TRUE(model.complete);
+  TEST_ASSERT_EQUAL_STRING("Canon EOS R6 Mark III", model.text);
+
+  canon_ble::PostPairModelName shortModel;
+  const uint8_t r5Chunk1[] = {
+      0x01, 'C', 'a', 'n', 'o', 'n', ' ', 'E', 'O', 'S', ' ',
+      'R', '5', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  const uint8_t r5Chunk2[] = {0x02, 'X', 'X', 0x00};
+  TEST_ASSERT_TRUE(canon_ble::appendPostPairModelName(
+      shortModel, 0x06, r5Chunk1, sizeof(r5Chunk1)));
+  TEST_ASSERT_TRUE(shortModel.complete);
+  TEST_ASSERT_TRUE(canon_ble::appendPostPairModelName(
+      shortModel, 0x07, r5Chunk2, sizeof(r5Chunk2)));
+  TEST_ASSERT_EQUAL_STRING("Canon EOS R5", shortModel.text);
+
+  auto makeMfgAdv = [](uint16_t companyId, const uint8_t* payload,
+                       size_t payloadLen) {
+    studio::ble::Advertisement adv;
+    uint8_t idx = 0;
+    adv.payload[idx++] = static_cast<uint8_t>(payloadLen + 3);
+    adv.payload[idx++] = 0xff;
+    adv.payload[idx++] = static_cast<uint8_t>(companyId & 0xffu);
+    adv.payload[idx++] = static_cast<uint8_t>((companyId >> 8) & 0xffu);
+    std::memcpy(adv.payload + idx, payload, payloadLen);
+    adv.payloadLength = static_cast<uint8_t>(idx + payloadLen);
+    return adv;
+  };
+  const uint8_t canonOpenPairing[] = {0x01, 0x23, 0x33, 0x00, 0x00, 0x02};
+  const uint8_t canonPairedAwake[] = {0x01, 0x23, 0x33, 0x1c, 0x2a, 0x02};
+  const uint8_t canonPairedOff[] = {0x01, 0x23, 0x33, 0x1c, 0x2a, 0x01};
+  TEST_ASSERT_TRUE(canon_ble::isPairingModeAdvertisement(
+      makeMfgAdv(0x01A9u, canonOpenPairing, sizeof(canonOpenPairing))));
+  TEST_ASSERT_FALSE(canon_ble::isPairingModeAdvertisement(
+      makeMfgAdv(0x01A9u, canonPairedAwake, sizeof(canonPairedAwake))));
+  TEST_ASSERT_FALSE(canon_ble::isPairingModeAdvertisement(
+      makeMfgAdv(0x01A9u, canonPairedOff, sizeof(canonPairedOff))));
+  TEST_ASSERT_FALSE(canon_ble::isPairingModeAdvertisement(
+      makeMfgAdv(0x004Cu, canonOpenPairing, sizeof(canonOpenPairing))));
 }
 
 void test_canon_trigger_pairing_name_and_trigger_bytes() {
@@ -962,19 +1013,42 @@ void test_insta360_gps_remote_protocol() {
   TEST_ASSERT_TRUE(insta360::canStopRecording(provisional));
 
   insta360::CaptureStatus status;
+  const uint8_t gpsVideoIdleShort[] = {
+      0xfe,0xef,0xfe,0x10,0x80,0x06,0x01,0x2c,0x46,0x01,'9','m'};
   const uint8_t gpsVideoIdle[] = {
       0xfe,0xef,0xfe,0x10,0x80,0x07,0x01,0x2c,0x46,0x01,'3','5','m'};
   const uint8_t gpsRecording[] = {
       0xfe,0xef,0xfe,0x10,0x80,0x0d,0x01,0x0e,0x46,0x01,'.',
       '0','0',':','0','0',':','0','0'};
   const uint8_t gpsVideoIdleHours[] = {
+      0xfe,0xef,0xfe,0x10,0x80,0x09,0x01,0x2c,0x46,0x01,
+      '1','h','0','5','m'};
+  const uint8_t gpsVideoIdleBadLen[] = {
       0xfe,0xef,0xfe,0x10,0x80,0x07,0x01,0x2c,0x46,0x01,
       '1','h','0','5','m'};
+  const uint8_t gpsVideoIdleBareUnit[] = {
+      0xfe,0xef,0xfe,0x10,0x80,0x05,0x01,0x2c,0x46,0x01,'m'};
+  const uint8_t gpsPhotoIdleShort[] = {
+      0xfe,0xef,0xfe,0x10,0x80,0x07,0x01,0x1e,0x46,0x01,' ','4','2'};
+  const uint8_t gpsPhotoIdleMed[] = {
+      0xfe,0xef,0xfe,0x10,0x80,0x08,0x01,0x1e,0x46,0x01,' ','5','0','0'};
   const uint8_t gpsPhotoIdle[] = {
       0xfe,0xef,0xfe,0x10,0x80,0x09,0x01,0x1e,0x46,0x01,' ',
       '9','9','9','+'};
-  const uint8_t gpsPhotoSaving[] = {
+  const uint8_t gpsPhotoIdleBadLen[] = {
+      0xfe,0xef,0xfe,0x10,0x80,0x09,0x01,0x1e,0x46,0x01,' ','4','2'};
+  const uint8_t gpsPhotoCountdown1[] = {
       0xfe,0xef,0xfe,0x10,0x80,0x05,0x01,0x34,0x2c,0x02,'5'};
+  const uint8_t gpsPhotoCountdown2[] = {
+      0xfe,0xef,0xfe,0x10,0x80,0x06,0x01,0x34,0x2c,0x02,'1','0'};
+  const uint8_t gpsPhotoCountdownBadHeader[] = {
+      0xfe,0xef,0xfe,0x10,0x80,0x05,0x01,0x34,0x46,0x02,'5'};
+  TEST_ASSERT_TRUE(insta360::decodeCaptureStatus(
+      gpsVideoIdleShort, sizeof(gpsVideoIdleShort), status));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(insta360::CaptureMode::Video),
+                        static_cast<int>(status.mode));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(insta360::CapturePhase::Idle),
+                        static_cast<int>(status.phase));
   TEST_ASSERT_TRUE(insta360::decodeCaptureStatus(
       gpsVideoIdle, sizeof(gpsVideoIdle), status));
   TEST_ASSERT_EQUAL_INT(static_cast<int>(insta360::CaptureMode::Video),
@@ -987,6 +1061,10 @@ void test_insta360_gps_remote_protocol() {
                         static_cast<int>(status.mode));
   TEST_ASSERT_EQUAL_INT(static_cast<int>(insta360::CapturePhase::Idle),
                         static_cast<int>(status.phase));
+  TEST_ASSERT_FALSE(insta360::decodeCaptureStatus(
+      gpsVideoIdleBadLen, sizeof(gpsVideoIdleBadLen), status));
+  TEST_ASSERT_FALSE(insta360::decodeCaptureStatus(
+      gpsVideoIdleBareUnit, sizeof(gpsVideoIdleBareUnit), status));
   uint8_t invalidGpsIdle[sizeof(gpsVideoIdleHours)];
   std::memcpy(invalidGpsIdle, gpsVideoIdleHours, sizeof(invalidGpsIdle));
   invalidGpsIdle[11] = '?';
@@ -997,15 +1075,71 @@ void test_insta360_gps_remote_protocol() {
   TEST_ASSERT_EQUAL_INT(static_cast<int>(insta360::CapturePhase::Active),
                         static_cast<int>(status.phase));
   TEST_ASSERT_TRUE(insta360::decodeCaptureStatus(
-      gpsPhotoIdle, sizeof(gpsPhotoIdle), status));
+      gpsPhotoIdleShort, sizeof(gpsPhotoIdleShort), status));
   TEST_ASSERT_EQUAL_INT(static_cast<int>(insta360::CaptureMode::Photo),
                         static_cast<int>(status.mode));
   TEST_ASSERT_EQUAL_INT(static_cast<int>(insta360::CapturePhase::Idle),
                         static_cast<int>(status.phase));
   TEST_ASSERT_TRUE(insta360::decodeCaptureStatus(
-      gpsPhotoSaving, sizeof(gpsPhotoSaving), status));
-  TEST_ASSERT_EQUAL_INT(static_cast<int>(insta360::CapturePhase::Saving),
+      gpsPhotoIdleMed, sizeof(gpsPhotoIdleMed), status));
+  TEST_ASSERT_TRUE(insta360::decodeCaptureStatus(
+      gpsPhotoIdle, sizeof(gpsPhotoIdle), status));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(insta360::CaptureMode::Photo),
+                        static_cast<int>(status.mode));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(insta360::CapturePhase::Idle),
                         static_cast<int>(status.phase));
+  TEST_ASSERT_FALSE(insta360::decodeCaptureStatus(
+      gpsPhotoIdleBadLen, sizeof(gpsPhotoIdleBadLen), status));
+  TEST_ASSERT_TRUE(insta360::decodeCaptureStatus(
+      gpsPhotoCountdown1, sizeof(gpsPhotoCountdown1), status));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(insta360::CaptureMode::Photo),
+                        static_cast<int>(status.mode));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(insta360::CapturePhase::Starting),
+                        static_cast<int>(status.phase));
+  TEST_ASSERT_TRUE(insta360::decodeCaptureStatus(
+      gpsPhotoCountdown2, sizeof(gpsPhotoCountdown2), status));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(insta360::CaptureMode::Photo),
+                        static_cast<int>(status.mode));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(insta360::CapturePhase::Starting),
+                        static_cast<int>(status.phase));
+  TEST_ASSERT_FALSE(insta360::decodeCaptureStatus(
+      gpsPhotoCountdownBadHeader, sizeof(gpsPhotoCountdownBadHeader), status));
+
+  const uint8_t serialFrame[] = {
+      0xfe,0xef,0xfe,0x07,0x00,0x06,'1','H','D','K','A','B'};
+  const uint8_t invalidSerialFrame[] = {
+      0xfe,0xef,0xfe,0x07,0x00,0x06,'1','H','-','K','A','B'};
+  char serial[7] = "";
+  TEST_ASSERT_TRUE(insta360::decodeCameraSerial(
+      serialFrame, sizeof(serialFrame), serial));
+  TEST_ASSERT_EQUAL_STRING("1HDKAB", serial);
+  TEST_ASSERT_FALSE(insta360::decodeCameraSerial(
+      serialFrame, sizeof(serialFrame) - 1, serial));
+  TEST_ASSERT_FALSE(insta360::decodeCameraSerial(
+      invalidSerialFrame, sizeof(invalidSerialFrame), serial));
+
+  TEST_ASSERT_TRUE(insta360::isGenericDisplayName("Insta360"));
+  TEST_ASSERT_TRUE(insta360::isGenericDisplayName("Insta360 GPS Remote"));
+  TEST_ASSERT_TRUE(insta360::isGenericDisplayName("Insta360 Mini Remote"));
+  TEST_ASSERT_FALSE(insta360::isGenericDisplayName("Insta360 X5"));
+  char canonical[studio::kDeviceNameCapacity] = "";
+  TEST_ASSERT_TRUE(insta360::canonicalDisplayName(
+      "X5 1HDKAB", canonical, sizeof(canonical)));
+  TEST_ASSERT_EQUAL_STRING("Insta360 X5", canonical);
+  TEST_ASSERT_TRUE(insta360::canonicalDisplayName(
+      "X4 Air 123456", canonical, sizeof(canonical)));
+  TEST_ASSERT_EQUAL_STRING("Insta360 X4 Air", canonical);
+  TEST_ASSERT_TRUE(insta360::canonicalDisplayName(
+      "Insta360 GO Ultra 123456", canonical, sizeof(canonical)));
+  TEST_ASSERT_EQUAL_STRING("Insta360 GO Ultra", canonical);
+  TEST_ASSERT_TRUE(insta360::canonicalDisplayName(
+      "GO 3S 123456", canonical, sizeof(canonical)));
+  TEST_ASSERT_EQUAL_STRING("Insta360 GO 3S", canonical);
+  TEST_ASSERT_TRUE(insta360::canonicalDisplayName(
+      "ONE X2 123456", canonical, sizeof(canonical)));
+  TEST_ASSERT_EQUAL_STRING("Insta360 ONE X2", canonical);
+  TEST_ASSERT_FALSE(insta360::canonicalDisplayName(
+      "Camera 123456", canonical, sizeof(canonical)));
 
   const uint8_t videoStarting[] = {0xfe,0xef,0xfe,0x55,0x00,0x07,0x00,0x01,0,0,0,0,0};
   const uint8_t videoRecording[] = {0xfe,0xef,0xfe,0x55,0x00,0x07,0x00,0x02,0,0,0,0,0};

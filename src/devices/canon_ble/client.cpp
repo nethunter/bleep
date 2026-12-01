@@ -159,6 +159,8 @@ bool CanonBleClient::activate(const char* address, uint8_t addressType,
   targetAddr_[0] = '\0';
   targetName_[0] = '\0';
   lockedAddr_[0] = '\0';
+  modelName_[0] = '\0';
+  resetPostPairModelName(postPairModel_);
   targetAddrType_ = addressType;
   if (haveTarget_) {
     std::strncpy(targetAddr_, address, sizeof(targetAddr_) - 1);
@@ -195,8 +197,6 @@ void CanonBleClient::deactivate() {
   initialized_ = false;
   client_ = nullptr;
   unregisterNotifyClient(this);
-  startRequested_ = false;
-  stopRequested_ = false;
   powerOffRequested_ = false;
   setupPending_ = false;
   bondRecoveryPending_ = false;
@@ -336,22 +336,6 @@ void CanonBleClient::loop() {
     state_.powerOffFailed = true;
   }
 
-  if (connected() && startRequested_) {
-    startRequested_ = false;
-    if (!writeCommand(shootingCommandChar_, buildRecordCommand(true))) {
-      markCommandWriteFailed(state_);
-    } else {
-      commandDeadlineMs_ = now + 6000;
-    }
-  }
-  if (connected() && stopRequested_) {
-    stopRequested_ = false;
-    if (!writeCommand(shootingCommandChar_, buildRecordCommand(false))) {
-      markCommandWriteFailed(state_);
-    } else {
-      commandDeadlineMs_ = now + 6000;
-    }
-  }
   if (connected() && state_.commandPending &&
       static_cast<int32_t>(now - commandDeadlineMs_) >= 0) {
     markCommandWriteFailed(state_);
@@ -391,6 +375,8 @@ void CanonBleClient::startScan() {
   haveTarget_ = false;
   newHandshake_ = true;
   lockedAddr_[0] = '\0';
+  modelName_[0] = '\0';
+  resetPostPairModelName(postPairModel_);
   begin();
   clearIgnoredAddresses();
   state_.hasSavedDevice = false;
@@ -404,6 +390,8 @@ void CanonBleClient::forgetDevice() {
   targetAddr_[0] = '\0';
   targetName_[0] = '\0';
   lockedAddr_[0] = '\0';
+  modelName_[0] = '\0';
+  resetPostPairModelName(postPairModel_);
   state_.hasSavedDevice = false;
   pairingChanged_ = true;
   startScan();
@@ -501,6 +489,7 @@ bool CanonBleClient::consumePairingUpdate(
 
 void CanonBleClient::beginScan() {
   scanCandidatePending_ = false;
+  scanCandidatePairingMode_ = false;
   scanCandidateScore_ = -1;
   scanCandidate_ = {};
   scanCandidateName_[0] = '\0';
@@ -670,6 +659,7 @@ bool CanonBleClient::beginPostPairSetup() {
   }
   state_.phase = State::Phase::PostPairSetup;
   postPairStep_ = 0;
+  resetPostPairModelName(postPairModel_);
   return sendPostPairCommand();
 }
 
@@ -681,7 +671,7 @@ bool CanonBleClient::sendPostPairCommand() {
                     buildPostPairCommand(kPostPairCommands[postPairStep_]))) {
     return false;
   }
-  phaseDeadlineMs_ = millis() + 1500;
+  phaseDeadlineMs_ = millis() + 3000;
   return true;
 }
 
@@ -800,8 +790,6 @@ void CanonBleClient::handleDisconnect() {
   modeResultChar_ = nullptr;
   shootingCommandChar_ = nullptr;
   shootingStateChar_ = nullptr;
-  startRequested_ = false;
-  stopRequested_ = false;
   powerOffRequested_ = false;
   setupPending_ = false;
   postPairStep_ = 0;
@@ -868,6 +856,17 @@ void CanonBleClient::drainNotifications() {
       if (postPairStep_ < sizeof(kPostPairCommands) &&
           isPostPairResponse(kPostPairCommands[postPairStep_],
                              notification.data, notification.len)) {
+        const uint8_t command = kPostPairCommands[postPairStep_];
+        appendPostPairModelName(postPairModel_, command, notification.data,
+                                notification.len);
+        if (command == 0x07 && postPairModel_.complete &&
+            postPairModel_.text[0] != '\0' &&
+            std::strcmp(modelName_, postPairModel_.text) != 0) {
+          std::strncpy(modelName_, postPairModel_.text,
+                       sizeof(modelName_) - 1);
+          modelName_[sizeof(modelName_) - 1] = '\0';
+          pairingChanged_ = true;
+        }
         ++postPairStep_;
         if (!sendPostPairCommand()) {
           studio::ble::bleCentral().markProtocolFailed(linkHandle_);
@@ -920,7 +919,8 @@ bool CanonBleClient::writeCommand(
   return characteristic != nullptr && command.len > 0 &&
          characteristic->writeValue(
              command.bytes, command.len,
-             !characteristic->canWriteNoResponse());
+             characteristic->canWrite() ||
+                 !characteristic->canWriteNoResponse());
 }
 
 void CanonBleClient::markReady() {
@@ -1015,8 +1015,11 @@ void CanonBleClient::adoptResolvedIdentity() {
 }
 
 int CanonBleClient::candidateScore(const char* name, bool hasService,
-                                   bool hasMfg) const {
+                                   bool hasMfg, bool pairingMode) const {
   int score = 0;
+  if (pairingMode) {
+    score += 50;
+  }
   if (hasService) {
     score += 40;
   }
@@ -1035,15 +1038,15 @@ void CanonBleClient::ignorePeerAddress(const char* address) {
 
 void CanonBleClient::considerScanCandidate(
     const studio::ble::Advertisement& advertisement, const char* name,
-    bool hasService, bool hasMfg) {
+    bool hasService, bool hasMfg, bool pairingMode) {
   const char* address = advertisement.address.value;
   if (address == nullptr || address[0] == '\0') {
     return;
   }
-  const int score = candidateScore(name, hasService, hasMfg);
-  CANON_LOG.printf("canon scan candidate addr=%s name=%s score=%d svc=%d mfg=%d\n",
+  const int score = candidateScore(name, hasService, hasMfg, pairingMode);
+  CANON_LOG.printf("canon scan candidate addr=%s name=%s score=%d svc=%d mfg=%d pair=%d\n",
                    address, name != nullptr ? name : "", score,
-                   hasService ? 1 : 0, hasMfg ? 1 : 0);
+                   hasService ? 1 : 0, hasMfg ? 1 : 0, pairingMode ? 1 : 0);
   if (scanCandidatePending_ &&
       std::strcmp(scanCandidate_.address.value, address) == 0) {
     if (name != nullptr && name[0] != '\0') {
@@ -1052,8 +1055,10 @@ void CanonBleClient::considerScanCandidate(
     }
     scanCandidateHasService_ = scanCandidateHasService_ || hasService;
     scanCandidateHasMfg_ = scanCandidateHasMfg_ || hasMfg;
+    scanCandidatePairingMode_ = scanCandidatePairingMode_ || pairingMode;
     scanCandidateScore_ = candidateScore(
-        scanCandidateName_, scanCandidateHasService_, scanCandidateHasMfg_);
+        scanCandidateName_, scanCandidateHasService_, scanCandidateHasMfg_,
+        scanCandidatePairingMode_);
     return;
   }
   if (!scanCandidatePending_ || score > scanCandidateScore_) {
@@ -1068,6 +1073,7 @@ void CanonBleClient::considerScanCandidate(
     }
     scanCandidateHasService_ = hasService;
     scanCandidateHasMfg_ = hasMfg;
+    scanCandidatePairingMode_ = pairingMode;
     scanCandidateScore_ = score;
   }
   if (!scanCandidatePending_) {
@@ -1099,9 +1105,10 @@ void CanonBleClient::onBleAdvertisement(
       studio::ble::advertisesService(advertisement, kHandshakeServiceUuid);
   const bool hasMfg =
       studio::ble::manufacturerCompanyId(advertisement) == 0x01A9u;
+  const bool pairingMode = isPairingModeAdvertisement(advertisement);
   if (newHandshake_) {
     state_.claimedPeerVisible = false;
-    considerScanCandidate(advertisement, name, hasService, hasMfg);
+    considerScanCandidate(advertisement, name, hasService, hasMfg, pairingMode);
     return;
   }
 

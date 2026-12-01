@@ -55,6 +55,10 @@ struct CaptureStatus {
 bool matchesCameraName(const char* name);
 bool supportsRemoteProtocol(const char* name, RemoteProtocol protocol);
 bool isGoUltra(const char* name);
+bool isGenericDisplayName(const char* name);
+bool canonicalDisplayName(const char* cameraName, char* output,
+                          size_t capacity);
+bool decodeCameraSerial(const uint8_t* data, size_t len, char (&serial)[7]);
 bool buildWakeAdvertisementData(
     const char* cameraName,
     uint8_t (&advertisement)[kWakeAdvertisementDataLength],

@@ -49,9 +49,16 @@ Declaration order **must** be `CE82` -> `CE81` -> `CE83` (X5 performs a profile 
 ## 4. Initialization, Shutter & Camera-State Vectors
 
 No state-query command exists; after enabling `0xCE82` notifications, the camera
-writes unsolicited init frames (including X6 `FE EF FE 50 00 03 01 4C 00` and
+writes unsolicited init frames (including `FE EF FE 50 00 03 ...` and
 `FE EF FE 07 00 06 <6B id>`) and then pushes capture state on `0xCE81`.
-`decodeCaptureStatus()` handles both GPS (`10 80`) and Mini (`55 00 07`) frames:
+`decodeCaptureStatus()` handles both GPS (`10 80`) and Mini (`55 00 07`) frames,
+validating `data[5] == len - 6` as the TLV payload length on variable-length
+`10 80` text frames. When the camera connects with a generic display name
+(`Insta360 GPS Remote` / `Insta360 Mini Remote`), Ble(e)p preserves the raw
+advertised `<model> <6B serial>` in `bleName` for ORBIT wake and sets
+`displayName` to the canonical model name (e.g. `Insta360 X5`).
+On X5 in Mini mode, the camera does **not** send `0x55` frames while idle on
+connect or mode switch; it emits `0x55` only on active capture transitions.
 
 ```text
 GPS shutter toggle (CE82 notify):   FC EF FE 86 00 03 01 02 00
@@ -62,12 +69,13 @@ Power-off accepted (CE81 write):    FE EF FE 56 00 01 13   (Mini triggers local 
 
 | Profile | Frame on `0xCE81` | Decoded State | Confidence |
 | --- | --- | --- | --- |
-| GPS | `FE EF FE 10 80 07 01 XX 46 01 <digits/h/m>` | Video Idle (remaining time) | `Confirmed` |
+| GPS | `FE EF FE 10 80 <L> 01 XX 46 01 <digits/h/m>` (`L = len - 6`) | Video Idle (remaining time) | `Confirmed` |
 | GPS | `FE EF FE 10 80 0D 01 XX 46 01 .HH:MM:SS` | Video Active (recording) | `Confirmed` |
-| GPS | `FE EF FE 10 80 09 01 XX 46 01 " " <digits/+>` | Photo Idle | `Confirmed` |
-| GPS | `FE EF FE 10 80 05 01 XX 2C 02 NN` | Photo Saving | `Confirmed` |
-| Mini | `FE EF FE 55 00 07 00 <00|01|02|04> XX..XX` | Video: `00` Idle, `01` Starting, `02` Active (repeats), `04` Stopping | `Confirmed` (X5) / `Captured` (X6) |
-| Mini | `FE EF FE 55 00 07 01 <00|01|02|05> XX..XX` | Photo: `00` Idle, `01` Starting, `02` Active, `05` Saving | `Confirmed` (X5) |
+| GPS | `FE EF FE 10 80 <L> 01 XX 46 01 " " <digits/+>` (`L = len - 6`) | Photo Idle | `Confirmed` |
+| GPS | `FE EF FE 10 80 <L> 01 XX 2C 02 <digits>` (`L = len - 6`) | Photo Countdown (`Photo::Starting`) | `Confirmed` |
+| GPS | `FE EF FE 02 80 05 01 28 51 <01\|02> 50` | Photo capture/save indicator (`Research`, not parsed) | `Research` |
+| Mini | `FE EF FE 55 00 07 00 <00\|01\|02\|04> XX..XX` | Video: `00` Idle, `01` Starting, `02` Active (repeats), `04` Stopping | `Confirmed` (X5) / `Captured` (X6) |
+| Mini | `FE EF FE 55 00 07 01 <00\|01\|02\|05> XX..XX` | Photo: `00` Idle, `01` Starting, `02` Active, `05` Saving | `Confirmed` (X5) |
 | X6 Mini | `FE EF FE 63 00 0C <PP> 00 00 00 <TT:u32_le> 00 00 00 00` | Elapsed seconds (`PP=02` rec / `04` stop) — corroborative, not parsed | `Research` |
 
 ## 5. ORBIT Wake Beacon (`buildWakeAdvertisementData`)
@@ -89,6 +97,6 @@ Reconnect (not advertising API return) confirms wake.
 
 ## 7. Unresolved Fields & Hardware Gate
 
-- Bytes 8–12 of `0x55`, purpose of `0xCE83`, opaque `0xF002`/`0xD0FF` services, and `0x50`/`0x07`/`0x63` payload semantics remain `Unknown`/`Research`.
+- Bytes 8–12 of `0x55`, purpose of `0xCE83`, opaque `0xF002`/`0xD0FF` services, and `0x50`/`0x58` (remaining capacity)/`0x52`/`0x5a` (mode)/`0x63` payload semantics remain `Unknown`/`Research`.
 - **GPS Remote:** X3, X4, X4 Air, X5 operator-approved; X5 returning-wake address-routing fix awaits final recheck.
 - **Mini Remote:** X6 exact-name discovery, shutdown, `CAMERA OFF`, and ORBIT wake panel-confirmed; X6 Start/Stop/status panel run and X5 Mini panel regression remain open.

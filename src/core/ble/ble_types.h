@@ -115,6 +115,8 @@ bool advertisementNameEquals(const Advertisement& advertisement,
 bool advertisementNameContains(const Advertisement& advertisement,
                                const char* token);
 bool advertisesService(const Advertisement& advertisement, const char* uuid);
+bool manufacturerData(const Advertisement& advertisement, uint16_t& companyId,
+                      const uint8_t*& data, size_t& length);
 uint16_t manufacturerCompanyId(const Advertisement& advertisement);
 bool meshProvisioningIdentity(const Advertisement& advertisement,
                               uint8_t deviceUuid[16],

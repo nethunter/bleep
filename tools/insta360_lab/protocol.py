@@ -20,7 +20,8 @@ ORBIT_SUFFIX = bytes.fromhex("00 00 00 00 E4 01")
 TX_POWER_SCAN_RESPONSE = bytes.fromhex("02 0A 00")
 
 _CAMERA_NAME = re.compile(
-    r"^(?:X3|X4|X5|RS|ONE|GO 3|Insta360 GO 3|GO Ultra|Insta360 GO Ultra) "
+    r"^(?:X3|X4 Air|X4|X5|X6|ONE X2|Ace Pro 2|Ace Pro|Ace|ONE RS|ONE R|RS|ONE|"
+    r"GO 3S|Insta360 GO 3S|GO 3|Insta360 GO 3|GO Ultra|Insta360 GO Ultra) "
     r"([A-Za-z0-9]{6})$"
 )
 
@@ -50,12 +51,19 @@ def orbit_primary_advertisement(camera_name: str) -> bytes:
 
 
 def is_state_candidate(data: bytes) -> bool:
-    return data.startswith(bytes.fromhex("FE EF FE 10 80"))
+    return data.startswith(bytes.fromhex("FE EF FE 10 80")) or data.startswith(
+        bytes.fromhex("FE EF FE 55")
+    )
 
 
 def _duration_text(data: bytes) -> bool:
-    return bool(data) and data[-1:] in (b"m", b"h") and all(
-        48 <= value <= 57 or value in (ord("h"), ord("m")) for value in data
+    return (
+        len(data) >= 2
+        and 48 <= data[0] <= 57
+        and data[-1:] in (b"m", b"h")
+        and all(
+            48 <= value <= 57 or value in (ord("h"), ord("m")) for value in data
+        )
     )
 
 
@@ -65,35 +73,50 @@ def _photo_count_text(data: bytes) -> bool:
     )
 
 
+def _countdown_text(data: bytes) -> bool:
+    return 1 <= len(data) <= 2 and all(48 <= value <= 57 for value in data)
+
+
 def decode_capture_state(data: bytes) -> CaptureState | None:
     if len(data) < 6 or not data.startswith(bytes.fromhex("FE EF FE")):
         return None
     if (
         data[3:6] == bytes.fromhex("10 80 0D")
         and len(data) == 19
+        and data[6] == 0x01
+        and data[8:10] == bytes.fromhex("46 01")
         and data[10] == ord(".")
         and data[13] == ord(":")
         and data[16] == ord(":")
     ):
         return CaptureState("video", "recording")
     if (
-        data[3:6] == bytes.fromhex("10 80 07")
+        data[3:5] == bytes.fromhex("10 80")
         and len(data) > 10
+        and data[5] == len(data) - 6
         and data[6] == 0x01
         and data[8:10] == bytes.fromhex("46 01")
         and _duration_text(data[10:])
     ):
         return CaptureState("video", "idle")
     if (
-        data[3:6] == bytes.fromhex("10 80 09")
+        data[3:5] == bytes.fromhex("10 80")
         and len(data) > 11
+        and data[5] == len(data) - 6
         and data[6] == 0x01
         and data[8:10] == bytes.fromhex("46 01")
         and _photo_count_text(data[10:])
     ):
         return CaptureState("photo", "idle")
-    if data[3:6] == bytes.fromhex("10 80 05") and len(data) == 11:
-        return CaptureState("photo", "saving")
+    if (
+        data[3:5] == bytes.fromhex("10 80")
+        and len(data) > 10
+        and data[5] == len(data) - 6
+        and data[6] == 0x01
+        and data[8:10] == bytes.fromhex("2C 02")
+        and _countdown_text(data[10:])
+    ):
+        return CaptureState("photo", "starting")
     if data[3:7] == bytes.fromhex("55 00 07 00") and len(data) == 13:
         phase = {0x00: "idle", 0x01: "starting", 0x02: "recording", 0x04: "stopping"}.get(data[7])
         return CaptureState("video", phase) if phase is not None else None

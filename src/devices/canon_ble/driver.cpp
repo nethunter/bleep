@@ -209,10 +209,18 @@ bool CanonBleDriver::consumePairingUpdate(InstanceId instanceId,
     record.bleName[sizeof(record.bleName) - 1] = '\0';
   }
   session->metadataRepairPending = false;
-  if (canon_camera::isGenericDisplayName(record.displayName)) {
+  const bool autoNameEligible =
+      canon_camera::isGenericDisplayName(record.displayName) ||
+      (record.bleName[0] != '\0' &&
+       std::strcmp(record.displayName, record.bleName) == 0);
+  if (autoNameEligible) {
+    const char* model = session->client.protocolModelName();
     char canonical[kDeviceNameCapacity] = "";
-    if (canon_camera::canonicalDisplayName(record.bleName, canonical,
-                                           sizeof(canonical))) {
+    if (model != nullptr && model[0] != '\0') {
+      std::strncpy(record.displayName, model, sizeof(record.displayName) - 1);
+      record.displayName[sizeof(record.displayName) - 1] = '\0';
+    } else if (canon_camera::canonicalDisplayName(record.bleName, canonical,
+                                                  sizeof(canonical))) {
       std::strncpy(record.displayName, canonical,
                    sizeof(record.displayName) - 1);
       record.displayName[sizeof(record.displayName) - 1] = '\0';
