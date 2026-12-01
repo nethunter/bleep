@@ -34,6 +34,7 @@ class SharkClient : public studio::ble::BleCentralDelegate {
   const State& state() const { return state_; }
   bool connected() const { return state_.link == Link::Connected; }
   bool protocolReady() const;
+  bool isMotionActive() const { return shark::isMotionActive(state_); }
 
   // Connection management.
   void startScan();
@@ -43,19 +44,19 @@ class SharkClient : public studio::ble::BleCentralDelegate {
 
   // Operator actions (ignored unless connected). `slot` is the keypoint index
   // 0..7 (A..H).
-  void keypointSet(int slot);
-  void keypointGo(int slot);
-  void keypointDelete(int slot);
-  void setSpeed(int slot, int percent);
-  void setHold(int slot, int seconds);
-  void requestTiming();
-  void setRunState(uint8_t runState);
-  void setLoop(bool on);
-  void setDirection(bool reverse);
-  void setManualTracking(bool enabled);
-  void setMotionVector(int slideVelocity, int panVelocity);
-  void stopMotion();
-  void refreshAll();
+  bool keypointSet(int slot);
+  bool keypointGo(int slot);
+  bool keypointDelete(int slot);
+  bool setSpeed(int slot, int percent);
+  bool setHold(int slot, int seconds);
+  bool requestTiming();
+  bool setRunState(uint8_t runState);
+  bool setLoop(bool on);
+  bool setDirection(bool reverse);
+  bool setManualTracking(bool enabled);
+  bool setMotionVector(int slideVelocity, int panVelocity);
+  bool stopMotion();
+  bool refreshAll();
 
   void onBleAdvertisement(
       studio::ble::LinkHandle link,
@@ -81,7 +82,7 @@ class SharkClient : public studio::ble::BleCentralDelegate {
 
   void resetDeviceState();
   void handleDisconnect();
-  void editTiming(int slot, int speed, int holdSeconds);
+  bool editTiming(int slot, int speed, int holdSeconds);
 
   NimBLEClient* client_ = nullptr;
   NimBLERemoteCharacteristic* writeChar_ = nullptr;

@@ -14,11 +14,12 @@ namespace dji_osmo {
 
 class Client : public studio::ble::BleCentralDelegate {
  public:
-  void activate(const char* address, uint8_t addressType, const char* name,
+  bool activate(const char* address, uint8_t addressType, const char* name,
                 bool paired, uint32_t deviceId, uint32_t cameraNumber);
   void deactivate();
   void loop();
   void startScan();
+  void retry();
   void forgetDevice();
   void forgetBond(const char* address, uint8_t addressType);
   bool setRecording(bool start);
@@ -39,7 +40,7 @@ class Client : public studio::ble::BleCentralDelegate {
 
  private:
   struct Chunk { uint8_t length = 0; uint8_t data[96] = {}; };
-  void begin();
+  bool begin();
   void beginScan();
   void beginConnect();
   bool completeGattSetup();

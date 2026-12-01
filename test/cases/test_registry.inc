@@ -119,5 +119,10 @@ int main(int, char**) {
   RUN_TEST(test_validator_enforces_four_ble_link_budget_and_expanded_command_traits);
   RUN_TEST(test_parallel_step_waves_batch_distinct_targets_and_preserve_barriers);
   RUN_TEST(test_early_network_policy_is_throttled_to_250ms_and_retained_ha_protected);
+  RUN_TEST(test_home_assistant_streaming_ws_parser_handles_oversized_rgb_frames);
+  RUN_TEST(test_tascam_state_rejects_contradicted_record_start_and_stop);
+  RUN_TEST(test_canon_trigger_state_tracks_failure_flag_honestly);
+  RUN_TEST(test_shark_state_tracks_confirmation_and_motion_active);
+  RUN_TEST(test_zhiyun_brightness_limit_detection_and_hsv_round_trip);
   return UNITY_END();
 }

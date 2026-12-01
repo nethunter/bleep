@@ -56,42 +56,52 @@ CommandStatus SharkDriver::dispatch(const DeviceCommand& command) {
       session_->client.forgetDevice();
       return CommandStatus::Succeeded;
     case CommandType::Refresh:
-      session_->client.refreshAll();
-      return session_->client.connected() ? CommandStatus::Succeeded
-                                         : CommandStatus::Unavailable;
+      return session_->client.refreshAll() ? CommandStatus::Succeeded
+                                           : CommandStatus::Unavailable;
     case CommandType::KeypointSet:
-      session_->client.keypointSet(command.value0);
-      return CommandStatus::Succeeded;
+      return session_->client.keypointSet(command.value0)
+                 ? CommandStatus::Succeeded
+                 : CommandStatus::Unavailable;
     case CommandType::KeypointGo:
-      session_->client.keypointGo(command.value0);
-      return CommandStatus::Succeeded;
+      if (session_->client.isMotionActive()) return CommandStatus::Busy;
+      return session_->client.keypointGo(command.value0)
+                 ? CommandStatus::Succeeded
+                 : CommandStatus::Unavailable;
     case CommandType::KeypointDelete:
-      session_->client.keypointDelete(command.value0);
-      return CommandStatus::Succeeded;
+      return session_->client.keypointDelete(command.value0)
+                 ? CommandStatus::Succeeded
+                 : CommandStatus::Unavailable;
     case CommandType::SetSpeed:
-      session_->client.setSpeed(command.value0, command.value1);
-      return CommandStatus::Succeeded;
+      return session_->client.setSpeed(command.value0, command.value1)
+                 ? CommandStatus::Succeeded
+                 : CommandStatus::Unavailable;
     case CommandType::SetHold:
-      session_->client.setHold(command.value0, command.value1);
-      return CommandStatus::Succeeded;
+      return session_->client.setHold(command.value0, command.value1)
+                 ? CommandStatus::Succeeded
+                 : CommandStatus::Unavailable;
     case CommandType::SetRunState:
-      session_->client.setRunState(static_cast<uint8_t>(command.value0));
-      return CommandStatus::Succeeded;
+      return session_->client.setRunState(static_cast<uint8_t>(command.value0))
+                 ? CommandStatus::Succeeded
+                 : CommandStatus::Unavailable;
     case CommandType::SetLoop:
-      session_->client.setLoop(command.value0 != 0);
-      return CommandStatus::Succeeded;
+      return session_->client.setLoop(command.value0 != 0)
+                 ? CommandStatus::Succeeded
+                 : CommandStatus::Unavailable;
     case CommandType::SetDirection:
-      session_->client.setDirection(command.value0 != 0);
-      return CommandStatus::Succeeded;
+      return session_->client.setDirection(command.value0 != 0)
+                 ? CommandStatus::Succeeded
+                 : CommandStatus::Unavailable;
     case CommandType::SetManualTracking:
-      session_->client.setManualTracking(command.value0 != 0);
-      return CommandStatus::Succeeded;
+      return session_->client.setManualTracking(command.value0 != 0)
+                 ? CommandStatus::Succeeded
+                 : CommandStatus::Unavailable;
     case CommandType::SetMotionVector:
-      session_->client.setMotionVector(command.value0, command.value1);
-      return CommandStatus::Succeeded;
+      return session_->client.setMotionVector(command.value0, command.value1)
+                 ? CommandStatus::Succeeded
+                 : CommandStatus::Unavailable;
     case CommandType::StopMotion:
-      session_->client.stopMotion();
-      return CommandStatus::Succeeded;
+      return session_->client.stopMotion() ? CommandStatus::Succeeded
+                                           : CommandStatus::Unavailable;
   }
   return CommandStatus::Unsupported;
 }
@@ -101,7 +111,8 @@ DeviceRuntimeState SharkDriver::runtimeState(InstanceId instanceId) const {
   if (session_ == nullptr || instanceId != session_->instanceId) {
     return state;
   }
-  switch (session_->client.state().link) {
+  const shark::SharkClient::State& clientState = session_->client.state();
+  switch (clientState.link) {
     case shark::SharkClient::Link::Disconnected:
       state.link = LinkState::Disconnected;
       break;
@@ -116,9 +127,22 @@ DeviceRuntimeState SharkDriver::runtimeState(InstanceId instanceId) const {
       break;
   }
   state.protocolReady = session_->client.protocolReady();
-  state.quality = state.link == LinkState::Connected ? StateQuality::Confirmed
-                                                     : StateQuality::Unknown;
+  state.commandFailed = clientState.lastCommandFailed;
+  if (state.link != LinkState::Connected) {
+    state.quality = StateQuality::Unknown;
+  } else if (clientState.stateOptimistic) {
+    state.quality = StateQuality::Optimistic;
+  } else if (clientState.stateConfirmed) {
+    state.quality = StateQuality::Confirmed;
+  } else {
+    state.quality = StateQuality::Unknown;
+  }
   return state;
+}
+
+bool SharkDriver::isMotionActive(InstanceId instanceId) const {
+  return session_ != nullptr && instanceId == session_->instanceId &&
+         session_->client.isMotionActive();
 }
 
 const void* SharkDriver::specializedState(InstanceId instanceId) const {

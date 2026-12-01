@@ -1045,3 +1045,145 @@ void test_insta360_gps_remote_protocol() {
   TEST_ASSERT_FALSE(insta360::decodeCaptureStatus(
       invalid, sizeof(invalid), status));
 }
+
+void test_home_assistant_streaming_ws_parser_handles_oversized_rgb_frames() {
+  TEST_ASSERT_TRUE(home_assistant::isStatefulDomain(studio::HomeAssistantDomain::Light));
+  TEST_ASSERT_TRUE(home_assistant::isStatefulDomain(studio::HomeAssistantDomain::Switch));
+  TEST_ASSERT_TRUE(home_assistant::isStatefulDomain(studio::HomeAssistantDomain::InputBoolean));
+  TEST_ASSERT_FALSE(home_assistant::isStatefulDomain(studio::HomeAssistantDomain::Button));
+  TEST_ASSERT_FALSE(home_assistant::isStatefulDomain(studio::HomeAssistantDomain::Scene));
+  TEST_ASSERT_FALSE(home_assistant::isStatefulDomain(studio::HomeAssistantDomain::Script));
+
+  home_assistant::ParsedWsMessage msg;
+  const char* authReq = "{\"type\":\"auth_required\",\"ha_version\":\"2026.1.0\"}";
+  TEST_ASSERT_TRUE(home_assistant::parseWsMessage(authReq, std::strlen(authReq), msg));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(home_assistant::WsMessageType::AuthRequired),
+                        static_cast<int>(msg.type));
+
+  const char* authInvalid = "{\"type\":\"auth_invalid\",\"message\":\"Invalid access token\"}";
+  TEST_ASSERT_TRUE(home_assistant::parseWsMessage(authInvalid, std::strlen(authInvalid), msg));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(home_assistant::WsMessageType::AuthInvalid),
+                        static_cast<int>(msg.type));
+
+  const char* result = "{\"id\":42,\"type\":\"result\",\"success\":true,\"result\":{\"context\":{\"id\":\"abc\"}}}";
+  TEST_ASSERT_TRUE(home_assistant::parseWsMessage(result, std::strlen(result), msg));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(home_assistant::WsMessageType::Result),
+                        static_cast<int>(msg.type));
+  TEST_ASSERT_EQUAL_UINT32(42, msg.id);
+  TEST_ASSERT_TRUE(msg.success);
+
+  // Build a >4 KB RGB light state_changed event with bulky attributes,
+  // nested arrays/objects, and escaped quotes.
+  std::string huge =
+      "{\"id\":11,\"type\":\"event\",\"event\":{\"variables\":{\"trigger\":{"
+      "\"entity_id\":\"light.studio_key\","
+      "\"from_state\":{\"entity_id\":\"light.studio_key\",\"state\":\"off\","
+      "\"attributes\":{\"effect_list\":[";
+  for (int i = 0; i < 120; ++i) {
+    if (i > 0) huge += ",";
+    huge += "\"Effect \\\"Mode\\\" " + std::to_string(i) + "\"";
+  }
+  huge +=
+      "]}},\"to_state\":{\"entity_id\":\"light.studio_key\",\"attributes\":{"
+      "\"supported_color_modes\":[\"color_temp\",\"hs\",\"xy\"],"
+      "\"nested\":{\"deep\":[1,2,3,{\"k\":\"v\"}]}";
+  for (int i = 0; i < 80; ++i) {
+    huge += ",\"attr_" + std::to_string(i) + "\":\"padding_value_for_rgb_light\"";
+  }
+  huge += "},\"state\":\"on\"}}}}}";
+  TEST_ASSERT_GREATER_THAN_UINT32(4096, static_cast<uint32_t>(huge.size()));
+  TEST_ASSERT_TRUE(home_assistant::parseWsMessage(huge.c_str(), huge.size(), msg));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(home_assistant::WsMessageType::Event),
+                        static_cast<int>(msg.type));
+  TEST_ASSERT_EQUAL_STRING("light.studio_key", msg.entityId);
+  TEST_ASSERT_TRUE(msg.hasState);
+  TEST_ASSERT_EQUAL_STRING("on", msg.state);
+
+  // Also test event.data.new_state format with null state (entity removed).
+  const char* removed =
+      "{\"id\":11,\"type\":\"event\",\"event\":{\"data\":{"
+      "\"entity_id\":\"switch.desk\",\"new_state\":null}}}";
+  TEST_ASSERT_TRUE(home_assistant::parseWsMessage(removed, std::strlen(removed), msg));
+  TEST_ASSERT_EQUAL_STRING("switch.desk", msg.entityId);
+  TEST_ASSERT_FALSE(msg.hasState);
+}
+
+void test_tascam_state_rejects_contradicted_record_start_and_stop() {
+  tascam_x8::TascamX8State state;
+  tascam_x8::markCommandQueued(state, true);
+  TEST_ASSERT_TRUE(state.commandPending);
+
+  const uint8_t stoppedPayload[] = {'D', 'R', 0x20, 0x20, 0x00, 0x10};
+  const tascam_x8::ParsedFrame stoppedFrame = {stoppedPayload, sizeof(stoppedPayload)};
+  tascam_x8::reduceFrame(state, stoppedFrame);
+  TEST_ASSERT_FALSE(state.commandPending);
+  TEST_ASSERT_TRUE(state.recordingConfirmed);
+  TEST_ASSERT_TRUE(state.lastCommandFailed);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(tascam_x8::TascamX8State::Recording::Stopped),
+                        static_cast<int>(state.recording));
+
+  // Matching start succeeds cleanly.
+  tascam_x8::markCommandQueued(state, true);
+  const uint8_t startedPayload[] = {'D', 'R', 0x20, 0x20, 0x00, 0x81};
+  const tascam_x8::ParsedFrame startedFrame = {startedPayload, sizeof(startedPayload)};
+  tascam_x8::reduceFrame(state, startedFrame);
+  TEST_ASSERT_FALSE(state.commandPending);
+  TEST_ASSERT_FALSE(state.lastCommandFailed);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(tascam_x8::TascamX8State::Recording::Recording),
+                        static_cast<int>(state.recording));
+
+  // Contradicted stop (Started frame while Stopping) flags failure.
+  tascam_x8::markCommandQueued(state, false);
+  tascam_x8::reduceFrame(state, startedFrame);
+  TEST_ASSERT_FALSE(state.commandPending);
+  TEST_ASSERT_TRUE(state.lastCommandFailed);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(tascam_x8::TascamX8State::Recording::Recording),
+                        static_cast<int>(state.recording));
+}
+
+void test_canon_trigger_state_tracks_failure_flag_honestly() {
+  canon_trigger::CanonTriggerState state;
+  TEST_ASSERT_FALSE(state.lastTriggerFailed);
+  canon_trigger::markTriggerQueued(state);
+  TEST_ASSERT_TRUE(state.triggerPending);
+  TEST_ASSERT_FALSE(state.lastTriggerFailed);
+  canon_trigger::markTriggerComplete(state, false);
+  TEST_ASSERT_FALSE(state.triggerPending);
+  TEST_ASSERT_TRUE(state.lastTriggerFailed);
+  canon_trigger::markTriggerQueued(state);
+  TEST_ASSERT_FALSE(state.lastTriggerFailed);
+  canon_trigger::markTriggerComplete(state, true);
+  TEST_ASSERT_FALSE(state.lastTriggerFailed);
+  TEST_ASSERT_TRUE(state.lastTriggerSucceeded);
+  canon_trigger::resetTransientState(state);
+  TEST_ASSERT_FALSE(state.lastTriggerFailed);
+}
+
+void test_shark_state_tracks_confirmation_and_motion_active() {
+  shark::SharkState state;
+  state.link = shark::SharkState::Link::Connected;
+  TEST_ASSERT_FALSE(state.stateConfirmed);
+  TEST_ASSERT_FALSE(shark::isMotionActive(state));
+
+  // Manual motion marks motionActive while connected.
+  state.manualMotionActive = true;
+  TEST_ASSERT_TRUE(shark::isMotionActive(state));
+  state.manualMotionActive = false;
+  TEST_ASSERT_FALSE(shark::isMotionActive(state));
+
+  // Device-originated point presence frame confirms state.
+  const uint8_t presenceData[] = {0x00, 0x01, 0x01};
+  shark::ParsedFrame presence;
+  presence.family = 0x06;
+  presence.code = 0x03;
+  presence.data = presenceData;
+  presence.dataLen = sizeof(presenceData);
+  shark::reduceFrame(state, presence);
+  TEST_ASSERT_TRUE(state.stateConfirmed);
+  TEST_ASSERT_FALSE(state.stateOptimistic);
+
+  state.runStateCode = shark::kRunStart;
+  TEST_ASSERT_TRUE(shark::isMotionActive(state));
+  state.link = shark::SharkState::Link::Disconnected;
+  TEST_ASSERT_FALSE(shark::isMotionActive(state));
+}

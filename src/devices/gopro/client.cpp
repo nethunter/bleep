@@ -17,6 +17,48 @@ namespace {
 
 GoProClient* gClients[4] = {};
 
+struct TwoByteCapabilityEntry {
+  char addr[20] = "";
+  bool valid = false;
+  bool twoByte = false;
+};
+
+TwoByteCapabilityEntry gTwoByteCache[4] = {};
+
+bool lookupTwoByteStatus(const char* addr) {
+  if (addr == nullptr || addr[0] == '\0') return false;
+  for (const auto& entry : gTwoByteCache) {
+    if (entry.valid && std::strcmp(entry.addr, addr) == 0) {
+      return entry.twoByte;
+    }
+  }
+  return false;
+}
+
+void rememberTwoByteStatus(const char* addr, bool twoByte) {
+  if (addr == nullptr || addr[0] == '\0') return;
+  for (auto& entry : gTwoByteCache) {
+    if (entry.valid && std::strcmp(entry.addr, addr) == 0) {
+      entry.twoByte = twoByte;
+      return;
+    }
+  }
+  for (auto& entry : gTwoByteCache) {
+    if (!entry.valid) {
+      std::strncpy(entry.addr, addr, sizeof(entry.addr) - 1);
+      entry.addr[sizeof(entry.addr) - 1] = '\0';
+      entry.valid = true;
+      entry.twoByte = twoByte;
+      return;
+    }
+  }
+  // Overwrite slot 0 when cache is full.
+  std::strncpy(gTwoByteCache[0].addr, addr, sizeof(gTwoByteCache[0].addr) - 1);
+  gTwoByteCache[0].addr[sizeof(gTwoByteCache[0].addr) - 1] = '\0';
+  gTwoByteCache[0].valid = true;
+  gTwoByteCache[0].twoByte = twoByte;
+}
+
 void responseNotifyTrampoline(NimBLERemoteCharacteristic* characteristic,
                               uint8_t* data, size_t length, bool) {
   for (GoProClient* client : gClients) {
@@ -44,35 +86,52 @@ void unregisterClient(GoProClient* client) {
 
 }  // namespace
 
-void GoProClient::begin() {
-  if (initialized_) return;
+bool GoProClient::begin() {
+  if (initialized_) return true;
   if (responseQueue_ == nullptr) {
     responseQueue_ = xQueueCreate(8, sizeof(QueuedResponse));
   }
-  if (responseQueue_ == nullptr) return;
+  if (responseQueue_ == nullptr) return false;
   studio::ble::ConnectPolicy policy;
   policy.security = studio::ble::SecurityPolicy::BondNoMitm;
   policy.connectTimeoutMs = 5000;
   policy.diagnosticTag = "gopro";
   linkHandle_ = studio::ble::bleCentral().acquire(*this, policy);
   initialized_ = linkHandle_ != studio::ble::kInvalidLinkHandle;
-  if (initialized_) registerClient(this);
+  if (initialized_) {
+    registerClient(this);
+    return true;
+  }
+  vQueueDelete(static_cast<QueueHandle_t>(responseQueue_));
+  responseQueue_ = nullptr;
+  return false;
 }
 
-void GoProClient::activate(const char* address, uint8_t addressType,
+bool GoProClient::activate(const char* address, uint8_t addressType,
                            const char* name, bool paired) {
-  begin();
-  connectRequested_ = initialized_;
+  if (!begin()) return false;
+  connectRequested_ = true;
   haveTarget_ = paired && address != nullptr && address[0] != '\0';
   targetAddr_[0] = '\0';
   targetName_[0] = '\0';
   targetAddrType_ = addressType;
-  if (haveTarget_) std::strncpy(targetAddr_, address, sizeof(targetAddr_) - 1);
-  if (name != nullptr) std::strncpy(targetName_, name, sizeof(targetName_) - 1);
+  if (haveTarget_) {
+    std::strncpy(targetAddr_, address, sizeof(targetAddr_) - 1);
+    targetAddr_[sizeof(targetAddr_) - 1] = '\0';
+  }
+  if (name != nullptr) {
+    std::strncpy(targetName_, name, sizeof(targetName_) - 1);
+    targetName_[sizeof(targetName_) - 1] = '\0';
+  }
   state_.hasSavedDevice = haveTarget_;
   std::strncpy(state_.deviceName, targetName_, sizeof(state_.deviceName) - 1);
-  if (!initialized_) return;
-  haveTarget_ ? beginConnect() : beginScan();
+  state_.deviceName[sizeof(state_.deviceName) - 1] = '\0';
+  if (haveTarget_) {
+    beginConnect();
+  } else {
+    beginScan();
+  }
+  return true;
 }
 
 void GoProClient::deactivate() {
@@ -146,9 +205,10 @@ void GoProClient::loop() {
   } else if (readinessActive_ && encodingResponsePending_ &&
              static_cast<int32_t>(now - responseDeadlineMs_) >= 0) {
     encodingResponsePending_ = false;
-    if (!triedTwoByteStatus_) {
-      triedTwoByteStatus_ = true;
-      if (!requestEncodingRegistration(true))
+    if (!triedFallbackStatus_) {
+      triedFallbackStatus_ = true;
+      twoByteStatus_ = !twoByteStatus_;
+      if (!requestEncodingRegistration(twoByteStatus_))
         studio::ble::bleCentral().markProtocolFailed(linkHandle_);
     } else {
       studio::ble::bleCentral().markProtocolFailed(linkHandle_);
@@ -178,7 +238,7 @@ void GoProClient::loop() {
       markCommandTimeout(state_);
     } else {
       commandDeadlineMs_ = now + 10000;
-      nextEncodingPollMs_ = commandDeadlineMs_;
+      nextEncodingPollMs_ = now + 600;
     }
   }
   if (sleepRequested_) {
@@ -199,13 +259,24 @@ void GoProClient::loop() {
 }
 
 void GoProClient::startScan() {
-  begin();
-  if (!initialized_) return;
+  if (!begin()) return;
   connectRequested_ = true;
   teardownConnection();
   haveTarget_ = false;
   state_.hasSavedDevice = false;
   beginScan();
+}
+
+void GoProClient::retry() {
+  if (!begin()) return;
+  connectRequested_ = true;
+  teardownConnection();
+  resetTransientState(state_);
+  if (haveTarget_ && targetAddr_[0] != '\0') {
+    beginConnect();
+  } else {
+    beginScan();
+  }
 }
 
 void GoProClient::forgetDevice() {
@@ -236,8 +307,9 @@ bool GoProClient::setShutter(bool enabled) {
   }
   requestedStart_ = enabled;
   commandRequested_ = true;
-  commandDeadlineMs_ = millis() + 10000;
-  nextEncodingPollMs_ = commandDeadlineMs_;
+  const uint32_t now = millis();
+  commandDeadlineMs_ = now + 10000;
+  nextEncodingPollMs_ = now + 600;
   markCommandQueued(state_, enabled);
   return true;
 }
@@ -265,9 +337,8 @@ bool GoProClient::powerOn() {
 bool GoProClient::powerOff() {
   if (state_.link != Link::Connected || !protocolReady() ||
       state_.power != State::Power::Awake || state_.commandPending ||
-      state_.powerCommandPending ||
-      (state_.recordingConfirmed &&
-       state_.recording == State::Recording::Recording)) {
+      state_.powerCommandPending || !state_.recordingConfirmed ||
+      state_.recording == State::Recording::Recording) {
     return false;
   }
   state_.power = State::Power::Sleeping;
@@ -349,7 +420,8 @@ void GoProClient::beginReadiness() {
   readinessActive_ = true;
   hardwareResponsePending_ = false;
   encodingResponsePending_ = false;
-  triedTwoByteStatus_ = false;
+  twoByteStatus_ = lookupTwoByteStatus(targetAddr_);
+  triedFallbackStatus_ = false;
   readinessDeadlineMs_ = millis() + 20000;
   nextReadinessPollMs_ = millis();
 }
@@ -371,7 +443,7 @@ bool GoProClient::requestEncodingRegistration(bool twoByteIds) {
 }
 
 bool GoProClient::requestEncodingQuery() {
-  const Packet packet = buildGetEncoding(triedTwoByteStatus_);
+  const Packet packet = buildGetEncoding(twoByteStatus_);
   if (!sendQuery(packet.bytes, packet.len)) return false;
   encodingQueryPending_ = true;
   responseDeadlineMs_ = millis() + 1500;
@@ -499,7 +571,7 @@ void GoProClient::drainResponses() {
                  response.command == kGetHardwareInfoCommand) {
         hardwareResponsePending_ = false;
         if (response.status == kSuccessStatus) {
-          if (!requestEncodingRegistration(false))
+          if (!requestEncodingRegistration(twoByteStatus_))
             studio::ble::bleCentral().markProtocolFailed(linkHandle_);
         } else {
           nextReadinessPollMs_ = millis() + 750;
@@ -535,15 +607,17 @@ void GoProClient::drainResponses() {
            response.operation == kRegisterStatusUpdates2Byte)) {
         encodingResponsePending_ = false;
         if (response.status != kSuccessStatus || !response.hasEncoding) {
-          if (!triedTwoByteStatus_) {
-            triedTwoByteStatus_ = true;
-            if (!requestEncodingRegistration(true))
+          if (!triedFallbackStatus_) {
+            triedFallbackStatus_ = true;
+            twoByteStatus_ = !twoByteStatus_;
+            if (!requestEncodingRegistration(twoByteStatus_))
               studio::ble::bleCentral().markProtocolFailed(linkHandle_);
           } else {
             studio::ble::bleCentral().markProtocolFailed(linkHandle_);
           }
           continue;
         }
+        rememberTwoByteStatus(targetAddr_, twoByteStatus_);
         applyEncodingStatus(response.encoding);
         markReady();
       } else if (encodingQueryPending_ &&
@@ -576,10 +650,14 @@ bool GoProClient::sendQuery(const uint8_t* data, size_t len) {
 void GoProClient::onBleAdvertisement(
     studio::ble::LinkHandle link,
     const studio::ble::Advertisement& advertisement) {
-  if (link != linkHandle_ || !matchesAdvertisement(advertisement)) return;
-  if (state_.power == State::Power::Waking && haveTarget_ &&
-      std::strncmp(targetAddr_, advertisement.address.value,
-                   sizeof(targetAddr_)) != 0) {
+  if (link != linkHandle_ || !advertisement.connectable ||
+      !matchesAdvertisement(advertisement)) {
+    return;
+  }
+  if (haveTarget_ &&
+      (advertisement.address.type != targetAddrType_ ||
+       std::strncmp(targetAddr_, advertisement.address.value,
+                    sizeof(targetAddr_)) != 0)) {
     return;
   }
   if (state_.power == State::Power::Waking) {
@@ -589,10 +667,14 @@ void GoProClient::onBleAdvertisement(
     wakeProbePending_ = processorStateKnown && !awake;
     if (processorStateKnown && awake) wakeAwaitingBoot_ = false;
   }
-  std::strncpy(targetAddr_, advertisement.address.value, sizeof(targetAddr_) - 1);
-  targetAddrType_ = advertisement.address.type;
+  if (!haveTarget_) {
+    std::strncpy(targetAddr_, advertisement.address.value,
+                 sizeof(targetAddr_) - 1);
+    targetAddr_[sizeof(targetAddr_) - 1] = '\0';
+    targetAddrType_ = advertisement.address.type;
+    haveTarget_ = true;
+  }
   studio::ble::advertisementName(advertisement, targetName_, sizeof(targetName_));
-  haveTarget_ = true;
   state_.link = Link::Connecting;
   studio::ble::bleCentral().selectAdvertisement(linkHandle_, advertisement);
 }
@@ -604,7 +686,7 @@ void GoProClient::onBleEvent(studio::ble::LinkHandle link,
     client_ = static_cast<NimBLEClient*>(studio::ble::bleCentral().nativeClient(linkHandle_));
     if (state_.power == State::Power::Waking && wakeProbePending_) {
       wakeProbeConnected_ = true;
-      wakeProbeDisconnectAtMs_ = millis() + 1500;
+      wakeProbeDisconnectAtMs_ = millis() + 500;
       return;
     }
     if (client_ != nullptr && client_->getConnInfo().isEncrypted()) setupPending_ = true;

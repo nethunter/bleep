@@ -24,6 +24,7 @@ class ZhiyunLightDriver : public DeviceDriver {
   const void* specializedState(InstanceId instanceId) const override;
   bool lightControlState(InstanceId instanceId,
                          LightControlState& state) const override;
+  void forgetPairing(const DeviceRecord& record) override;
   bool cancelOnboarding(const DeviceRecord& record) override;
   size_t onboardingCandidateCount(InstanceId instanceId) const override;
   bool onboardingCandidate(InstanceId instanceId, size_t index,
@@ -45,14 +46,21 @@ class ZhiyunLightDriver : public DeviceDriver {
     bool gatewayAttached = false;
     uint32_t gatewayGeneration = 0xffffffffu;
     uint32_t gatewayAttachRetryAt = 0;
+    uint32_t offlineRetryAt = 0;
+    uint8_t offlineRetries = 0;
   };
 
   Session* find(InstanceId instanceId);
   const Session* find(InstanceId instanceId) const;
   bool migrateToSharedGateway(Session& session, const DeviceRecord& record);
+  void pumpSharedBus(uint32_t now);
   Session* sessions_[kMaxSessions] = {};
   size_t sessionCount_ = 0;
   bool repositoryHeld_ = false;
+  zhiyun_light::SharedGatewayCache sharedCache_;
+  uint32_t sharedBusQuietUntilMs_ = 0;
+  size_t sharedBusNextIndex_ = 0;
+  bool sharedBusWasBusy_ = false;
 };
 
 }  // namespace studio

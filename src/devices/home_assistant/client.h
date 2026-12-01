@@ -6,6 +6,7 @@
 
 #include "core/device_types.h"
 #include "core/home_assistant_config.h"
+#include "devices/home_assistant/protocol.h"
 
 namespace home_assistant {
 
@@ -16,9 +17,12 @@ struct EntityState {
   bool on = false;
   bool commandPending = false;
   bool commandAttempted = false;
+  bool authFailed = false;
   studio::CommandStatus lastCommand = studio::CommandStatus::Unavailable;
   char stateText[20] = "unknown";
 };
+
+struct RestWorkerContext;
 
 class HomeAssistantClient {
  public:
@@ -47,6 +51,7 @@ class HomeAssistantClient {
     EntityState state;
     uint32_t pendingMessageId = 0;
     bool expectedOn = false;
+    bool commandIdempotent = false;
     uint32_t pendingSince = 0;
     bool refreshNeeded = false;
     uint32_t refreshAfterMs = 0;
@@ -55,14 +60,19 @@ class HomeAssistantClient {
 
   Session* sessionFor(studio::InstanceId instanceId);
   const Session* sessionFor(studio::InstanceId instanceId) const;
+  bool acquireWifi();
+  void releaseWifi();
   bool connectRuntime();
   void disconnectRuntime();
-  void processMessage(const char* payload, size_t length);
+  void processMessage(const ParsedWsMessage& message);
   void rebuildSubscription();
   void refreshInitialStates();
-  void refreshSession(Session& session);
+  void startRestRefresh(Session& session);
+  void pollRestResult();
+  void stopRestWorker();
   void applyState(Session& session, const char* state);
   void setFailure(studio::CommandStatus status);
+  void setAuthInvalid();
 
   Session sessions_[kMaxEntities] = {};
   size_t sessionCount_ = 0;
@@ -71,6 +81,7 @@ class HomeAssistantClient {
   bool authenticated_ = false;
   bool subscribed_ = false;
   bool subscriptionDirty_ = false;
+  bool authInvalid_ = false;
   uint32_t subscriptionId_ = 0;
   uint32_t nextMessageId_ = 10;
   uint32_t wifiDisconnectedAt_ = 0;
@@ -80,16 +91,18 @@ class HomeAssistantClient {
   uint32_t retryAt_ = 0;
   uint8_t failures_ = 0;
   studio::HomeAssistantConfig config_;
-  // HA auth/results fit comfortably; oversized state events intentionally
-  // fall back to the bounded per-entity REST reconciliation path.
-  static constexpr size_t kFrameCapacity = 2048;
-  char frames_[2][kFrameCapacity + 1] = {};
-  size_t frameLengths_[2] = {};
-  uint8_t frameHead_ = 0;
-  uint8_t frameTail_ = 0;
-  std::atomic<uint8_t> frameCount_{0};
-  bool frameFault_ = false;
+  static constexpr size_t kMessageQueueCapacity = 8;
+  ParsedWsMessage messages_[kMessageQueueCapacity] = {};
+  uint8_t messageHead_ = 0;
+  uint8_t messageTail_ = 0;
+  std::atomic<uint8_t> messageCount_{0};
+  uint32_t droppedFrames_ = 0;
   bool websocketDisconnected_ = false;
+  RestWorkerContext* restWorker_ = nullptr;
+  uint32_t restGeneration_ = 1;
+  bool restInFlight_ = false;
+  studio::InstanceId restInFlightInstance_ = studio::kInvalidInstanceId;
+  bool restConfirmingCommand_ = false;
 };
 
 }  // namespace home_assistant

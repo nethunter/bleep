@@ -36,33 +36,52 @@ void unregisterClient(Client* client) {
 }
 }  // namespace
 
-void Client::begin() {
-  if (initialized_) return;
+bool Client::begin() {
+  if (initialized_) return true;
   queue_ = xQueueCreate(8, sizeof(Chunk));
-  if (queue_ == nullptr) return;
+  if (queue_ == nullptr) return false;
   studio::ble::ConnectPolicy policy;
   policy.security = studio::ble::SecurityPolicy::None;
   policy.connectTimeoutMs = 5000;
   policy.diagnosticTag = "dji_osmo";
   link_ = studio::ble::bleCentral().acquire(*this, policy);
   initialized_ = link_ != studio::ble::kInvalidLinkHandle;
-  if (initialized_) registerClient(this);
-  else { vQueueDelete(static_cast<QueueHandle_t>(queue_)); queue_ = nullptr; }
+  if (initialized_) {
+    registerClient(this);
+    return true;
+  }
+  vQueueDelete(static_cast<QueueHandle_t>(queue_));
+  queue_ = nullptr;
+  return false;
 }
 
-void Client::activate(const char* address, uint8_t addressType, const char* name,
+bool Client::activate(const char* address, uint8_t addressType, const char* name,
                       bool paired, uint32_t deviceId, uint32_t cameraNumber) {
-  begin();
+  if (!begin()) return false;
   deviceId_ = deviceId == 0 ? 0x12345678 : deviceId;
   cameraNumber_ = cameraNumber;
-  connectRequested_ = initialized_;
+  connectRequested_ = true;
   haveTarget_ = paired && address != nullptr && address[0] != '\0';
   paired_ = paired;
+  targetAddress_[0] = '\0';
+  targetName_[0] = '\0';
   targetAddressType_ = addressType;
-  if (haveTarget_) std::strncpy(targetAddress_, address, sizeof(targetAddress_) - 1);
-  if (name != nullptr) std::strncpy(targetName_, name, sizeof(targetName_) - 1);
+  if (haveTarget_) {
+    std::strncpy(targetAddress_, address, sizeof(targetAddress_) - 1);
+    targetAddress_[sizeof(targetAddress_) - 1] = '\0';
+  }
+  if (name != nullptr) {
+    std::strncpy(targetName_, name, sizeof(targetName_) - 1);
+    targetName_[sizeof(targetName_) - 1] = '\0';
+  }
   std::strncpy(state_.deviceName, targetName_, sizeof(state_.deviceName) - 1);
-  if (initialized_) haveTarget_ ? beginConnect() : beginScan();
+  state_.deviceName[sizeof(state_.deviceName) - 1] = '\0';
+  if (haveTarget_) {
+    beginConnect();
+  } else {
+    beginScan();
+  }
+  return true;
 }
 
 void Client::deactivate() {
@@ -126,8 +145,31 @@ void Client::loop() {
   }
 }
 
-void Client::startScan() { begin(); if (initialized_) { connectRequested_ = true; haveTarget_ = false; beginScan(); } }
-void Client::beginScan() { state_.link = State::Link::Scanning; studio::ble::bleCentral().requestScan(link_, true); }
+void Client::startScan() {
+  if (!begin()) return;
+  connectRequested_ = true;
+  studio::ble::bleCentral().disconnect(link_);
+  handleDisconnect();
+  haveTarget_ = false;
+  beginScan();
+}
+
+void Client::retry() {
+  if (!begin()) return;
+  connectRequested_ = true;
+  studio::ble::bleCentral().disconnect(link_);
+  handleDisconnect();
+  if (haveTarget_ && targetAddress_[0] != '\0') {
+    beginConnect();
+  } else {
+    beginScan();
+  }
+}
+
+void Client::beginScan() {
+  state_.link = State::Link::Scanning;
+  studio::ble::bleCentral().requestScan(link_, !haveTarget_);
+}
 void Client::beginConnect() {
   state_.link = State::Link::Connecting;
   studio::ble::Address address; address.type = targetAddressType_;
@@ -151,8 +193,20 @@ void Client::forgetBond(const char* address, uint8_t addressType) {
 
 bool Client::setRecording(bool start) {
   if (!protocolReady() || state_.commandPending) return false;
-  requestedRecording_ = start; commandRequested_ = true;
-  state_.commandPending = true; state_.lastCommandFailed = false;
+  if (state_.statusConfirmed) {
+    if (start && state_.recording == State::Recording::Recording) {
+      state_.lastCommandFailed = false;
+      return true;
+    }
+    if (!start && state_.recording == State::Recording::Stopped) {
+      state_.lastCommandFailed = false;
+      return true;
+    }
+  }
+  requestedRecording_ = start;
+  commandRequested_ = true;
+  state_.commandPending = true;
+  state_.lastCommandFailed = false;
   state_.recording = start ? State::Recording::Starting : State::Recording::Stopping;
   return true;
 }
@@ -182,11 +236,24 @@ bool Client::completeGattSetup() {
 
 void Client::onBleAdvertisement(studio::ble::LinkHandle link,
                                 const studio::ble::Advertisement& advertisement) {
-  if (link != link_ || !studio::ble::advertisesService(advertisement, kServiceUuid)) return;
-  std::strncpy(targetAddress_, advertisement.address.value, sizeof(targetAddress_) - 1);
-  targetAddressType_ = advertisement.address.type;
+  if (link != link_ || !advertisement.connectable ||
+      !studio::ble::advertisesService(advertisement, kServiceUuid)) {
+    return;
+  }
+  if (haveTarget_) {
+    if (advertisement.address.type != targetAddressType_ ||
+        std::strcmp(advertisement.address.value, targetAddress_) != 0) {
+      return;
+    }
+  } else {
+    std::strncpy(targetAddress_, advertisement.address.value,
+                 sizeof(targetAddress_) - 1);
+    targetAddress_[sizeof(targetAddress_) - 1] = '\0';
+    targetAddressType_ = advertisement.address.type;
+    haveTarget_ = true;
+  }
   studio::ble::advertisementName(advertisement, targetName_, sizeof(targetName_));
-  haveTarget_ = true; state_.link = State::Link::Connecting;
+  state_.link = State::Link::Connecting;
   studio::ble::bleCentral().selectAdvertisement(link_, advertisement);
 }
 
@@ -255,11 +322,25 @@ void Client::handleFrame(const uint8_t* data, size_t length) {
   if (frame.commandSet == kCmdSetCamera && frame.commandId == kCmdRecord &&
       (frame.commandType & 0x20) != 0 && frame.sequence == pendingRecordSequence_ &&
       frame.payloadLength >= 1) {
-    state_.commandPending = false;
-    state_.lastCommandFailed = frame.payload[0] != 0;
-    if (frame.payload[0] != 0) state_.recording = State::Recording::Unknown;
-    else if (!state_.statusConfirmed)
-      state_.recording = requestedRecording_ ? State::Recording::Recording : State::Recording::Stopped;
+    if (frame.payload[0] != 0) {
+      state_.commandPending = false;
+      state_.lastCommandFailed = true;
+      state_.recording = State::Recording::Unknown;
+    } else if (!state_.statusConfirmed) {
+      state_.commandPending = false;
+      state_.lastCommandFailed = false;
+      state_.recording = requestedRecording_ ? State::Recording::Recording
+                                             : State::Recording::Stopped;
+    } else if ((requestedRecording_ &&
+                state_.recording == State::Recording::Recording) ||
+               (!requestedRecording_ &&
+                state_.recording == State::Recording::Stopped)) {
+      state_.commandPending = false;
+      state_.lastCommandFailed = false;
+    }
+    // When statusConfirmed is true and the transition has not arrived via
+    // kCmdStatusPush yet, keep commandPending true until status push confirms
+    // (or commandDeadlineMs_ expires).
     return;
   }
   if (frame.commandSet == kCmdSetCamera && frame.commandId == kCmdStatusPush &&
@@ -269,9 +350,18 @@ void Client::handleFrame(const uint8_t* data, size_t length) {
     bool recording = false;
     if (decodeCameraRecordingStatus(mode, status, recording)) {
       state_.statusConfirmed = true;
-      state_.recording = recording ? State::Recording::Recording
-                                   : State::Recording::Stopped;
       statusSubscriptionPending_ = false;
+      if (state_.commandPending) {
+        if (recording == requestedRecording_) {
+          state_.recording = recording ? State::Recording::Recording
+                                       : State::Recording::Stopped;
+          state_.commandPending = false;
+          state_.lastCommandFailed = false;
+        }
+      } else {
+        state_.recording = recording ? State::Recording::Recording
+                                     : State::Recording::Stopped;
+      }
     }
     if (frame.payloadLength >= 37) state_.battery = frame.payload[frame.payloadLength - 1];
   }

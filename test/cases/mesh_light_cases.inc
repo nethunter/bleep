@@ -856,4 +856,35 @@ void test_proxy_transport_prefers_a_zhiyun_qualified_gateway() {
   TEST_ASSERT_TRUE(transport.empty());
 }
 
+void test_zhiyun_brightness_limit_detection_and_hsv_round_trip() {
+  float previousReadback = -1.0f;
+  bool limited = false;
+  uint8_t maxBrightness = 100;
+
+  // First readback at 80% when 100% requested could still be in-flight latency.
+  TEST_ASSERT_FALSE(zhiyun_light::detectBrightnessLimit(
+      100.0f, 80.0f, previousReadback, limited, maxBrightness));
+  TEST_ASSERT_FALSE(limited);
+  // Second identical readback at 80% confirms a stable USB-PD / battery clamp.
+  TEST_ASSERT_TRUE(zhiyun_light::detectBrightnessLimit(
+      100.0f, 80.0f, previousReadback, limited, maxBrightness));
+  TEST_ASSERT_TRUE(limited);
+  TEST_ASSERT_EQUAL_UINT8(80, maxBrightness);
+
+  // Reaching requested level does not clamp.
+  previousReadback = -1.0f;
+  limited = false;
+  TEST_ASSERT_FALSE(zhiyun_light::detectBrightnessLimit(
+      60.0f, 60.0f, previousReadback, limited, maxBrightness));
+  TEST_ASSERT_FALSE(limited);
+
+  // HSV -> RGB round trip for primary swatches used by X60RGB Refresh.
+  TEST_ASSERT_EQUAL_HEX32(0xff0000, zhiyun_light::hsvToRgb(0, 100));
+  TEST_ASSERT_EQUAL_HEX32(0x00ff00, zhiyun_light::hsvToRgb(120, 100));
+  TEST_ASSERT_EQUAL_HEX32(0x0000ff, zhiyun_light::hsvToRgb(240, 100));
+  TEST_ASSERT_EQUAL_HEX32(0x00ffff, zhiyun_light::hsvToRgb(180, 100));
+  TEST_ASSERT_EQUAL_HEX32(0xff00ff, zhiyun_light::hsvToRgb(300, 100));
+  TEST_ASSERT_EQUAL_HEX32(0xffffff, zhiyun_light::hsvToRgb(0, 0));
+}
+
 }  // namespace

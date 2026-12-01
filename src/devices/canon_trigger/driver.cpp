@@ -116,6 +116,7 @@ DeviceRuntimeState CanonTriggerDriver::runtimeState(InstanceId instanceId) const
   }
   state.protocolReady = session->client.protocolReady();
   state.commandPending = session->client.state().triggerPending;
+  state.commandFailed = session->client.state().lastTriggerFailed;
   return state;
 }
 

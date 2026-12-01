@@ -250,13 +250,16 @@ bool SharkClient::sendHandshake() {
          writeFrameRaw(buildTimingQuery(nextTx()));
 }
 
-void SharkClient::refreshAll() {
+bool SharkClient::refreshAll() {
   if (!connected()) {
-    return;
+    state_.lastCommandFailed = true;
+    return false;
   }
-  sendFrame(buildControlPing(0x00, nextTx()));  // full status (battery)
-  sendFrame(buildControlPing(0x03, nextTx()));  // point-state (presence)
-  sendFrame(buildTimingQuery(nextTx()));         // timing table (speed/hold)
+  const bool ok = sendFrame(buildControlPing(0x00, nextTx())) &&
+                  sendFrame(buildControlPing(0x03, nextTx())) &&
+                  sendFrame(buildTimingQuery(nextTx()));
+  state_.lastCommandFailed = !ok;
+  return ok;
 }
 
 bool SharkClient::sendFrame(const FrameBytes& frame, bool response) {
@@ -319,29 +322,44 @@ void SharkClient::applyTimingTable(const ParsedFrame& frame) {
   timingPendingHold_ = -1;
 }
 
-void SharkClient::keypointSet(int slot) {
+bool SharkClient::keypointSet(int slot) {
   if (!connected() || slot < 0 || slot >= kKeypointCount) {
-    return;
+    state_.lastCommandFailed = true;
+    return false;
   }
-  sendFrame(buildKeypointAction(slot, kMarkerSet, nextTx()));
+  if (!sendFrame(buildKeypointAction(slot, kMarkerSet, nextTx()))) {
+    state_.lastCommandFailed = true;
+    return false;
+  }
   sendFrame(buildControlPing(0x05, nextTx()));
   sendFrame(buildControlPing(0x03, nextTx()));
   state_.present[slot] = true;
   state_.presenceKnown = true;
+  state_.stateOptimistic = true;
+  state_.lastCommandFailed = false;
+  return true;
 }
 
-void SharkClient::keypointGo(int slot) {
-  if (!connected() || slot < 0 || slot >= kKeypointCount) {
-    return;
+bool SharkClient::keypointGo(int slot) {
+  if (!connected() || slot < 0 || slot >= kKeypointCount || isMotionActive()) {
+    state_.lastCommandFailed = true;
+    return false;
   }
-  sendFrame(buildKeypointAction(slot, kMarkerGo, nextTx()));
+  const bool ok = sendFrame(buildKeypointAction(slot, kMarkerGo, nextTx()));
+  state_.lastCommandFailed = !ok;
+  if (ok) state_.stateOptimistic = true;
+  return ok;
 }
 
-void SharkClient::keypointDelete(int slot) {
+bool SharkClient::keypointDelete(int slot) {
   if (!connected() || slot < 0 || slot >= kKeypointCount) {
-    return;
+    state_.lastCommandFailed = true;
+    return false;
   }
-  sendFrame(buildKeypointDelete(slot, state_.present, nextTx()));
+  if (!sendFrame(buildKeypointDelete(slot, state_.present, nextTx()))) {
+    state_.lastCommandFailed = true;
+    return false;
+  }
   sendFrame(buildControlPing(0x05, nextTx()));
   sendFrame(buildControlPing(0x03, nextTx()));
   // Optimistic cascade: clears the target and any later configured slots.
@@ -350,24 +368,32 @@ void SharkClient::keypointDelete(int slot) {
       state_.present[i] = false;
     }
   }
+  state_.stateOptimistic = true;
+  state_.lastCommandFailed = false;
+  return true;
 }
 
-void SharkClient::editTiming(int slot, int speed, int holdSeconds) {
+bool SharkClient::editTiming(int slot, int speed, int holdSeconds) {
   if (!connected() || slot <= 0 || slot >= kKeypointCount) {
-    return;  // A (slot 0) has no inbound travel segment.
+    state_.lastCommandFailed = true;
+    return false;  // A (slot 0) has no inbound travel segment.
   }
   if (haveTable_) {
     FrameBytes out;
-    if (patchTimingTable(timingTable_, kTimingDataLen, slot, speed, holdSeconds, nextTx(), out)) {
-      sendFrame(out);
-      if (speed >= 0) {
-        state_.speed[slot] = speed;
-      }
-      if (holdSeconds >= 0) {
-        state_.hold[slot] = holdSeconds;
-      }
+    if (!patchTimingTable(timingTable_, kTimingDataLen, slot, speed, holdSeconds, nextTx(), out) ||
+        !sendFrame(out)) {
+      state_.lastCommandFailed = true;
+      return false;
     }
-    return;
+    if (speed >= 0) {
+      state_.speed[slot] = speed;
+    }
+    if (holdSeconds >= 0) {
+      state_.hold[slot] = holdSeconds;
+    }
+    state_.stateOptimistic = true;
+    state_.lastCommandFailed = false;
+    return true;
   }
 
   // No table yet: stash the edit and request the table; applied on arrival.
@@ -379,39 +405,46 @@ void SharkClient::editTiming(int slot, int speed, int holdSeconds) {
   if (holdSeconds >= 0) {
     timingPendingHold_ = holdSeconds;
   }
-  requestTiming();
+  return requestTiming();
 }
 
-void SharkClient::setSpeed(int slot, int percent) {
+bool SharkClient::setSpeed(int slot, int percent) {
   if (percent < 0) {
     percent = 0;
   } else if (percent > 100) {
     percent = 100;
   }
-  editTiming(slot, percent, -1);
+  return editTiming(slot, percent, -1);
 }
 
-void SharkClient::setHold(int slot, int seconds) {
+bool SharkClient::setHold(int slot, int seconds) {
   if (seconds < 0) {
     seconds = 0;
   } else if (seconds > 255) {
     seconds = 255;
   }
-  editTiming(slot, -1, seconds);
+  return editTiming(slot, -1, seconds);
 }
 
-void SharkClient::requestTiming() {
+bool SharkClient::requestTiming() {
   if (!connected()) {
-    return;
+    state_.lastCommandFailed = true;
+    return false;
   }
-  sendFrame(buildTimingQuery(nextTx()));
+  const bool ok = sendFrame(buildTimingQuery(nextTx()));
+  state_.lastCommandFailed = !ok;
+  return ok;
 }
 
-void SharkClient::setRunState(uint8_t runState) {
+bool SharkClient::setRunState(uint8_t runState) {
   if (!connected()) {
-    return;
+    state_.lastCommandFailed = true;
+    return false;
   }
-  sendFrame(buildRunState(runState, nextTx()));
+  if (!sendFrame(buildRunState(runState, nextTx()))) {
+    state_.lastCommandFailed = true;
+    return false;
+  }
   const char* text = "idle";
   if (runState == kRunStart) {
     text = "running";
@@ -425,49 +458,99 @@ void SharkClient::setRunState(uint8_t runState) {
   // repopulate it once a new run actually starts moving.
   state_.runProgressKnown = false;
   state_.runPercent = 0.0f;
+  state_.stateOptimistic = true;
+  state_.lastCommandFailed = false;
   strncpy(state_.runText, text, sizeof(state_.runText) - 1);
   state_.runText[sizeof(state_.runText) - 1] = '\0';
+  return true;
 }
 
-void SharkClient::setLoop(bool on) {
+bool SharkClient::setLoop(bool on) {
   if (!connected()) {
-    return;
+    state_.lastCommandFailed = true;
+    return false;
   }
-  sendFrame(buildLoop(on, nextTx()));
+  if (!sendFrame(buildLoop(on, nextTx()))) {
+    state_.lastCommandFailed = true;
+    return false;
+  }
   state_.loopOn = on;
+  state_.stateOptimistic = true;
+  state_.lastCommandFailed = false;
+  return true;
 }
 
-void SharkClient::setDirection(bool reverse) {
+bool SharkClient::setDirection(bool reverse) {
   if (!connected()) {
-    return;
+    state_.lastCommandFailed = true;
+    return false;
   }
-  sendFrame(buildDirection(reverse, nextTx()));
+  if (!sendFrame(buildDirection(reverse, nextTx()))) {
+    state_.lastCommandFailed = true;
+    return false;
+  }
   state_.reverse = reverse;
+  state_.stateOptimistic = true;
+  state_.lastCommandFailed = false;
+  return true;
 }
 
-void SharkClient::setManualTracking(bool enabled) {
+bool SharkClient::setManualTracking(bool enabled) {
   if (!connected()) {
-    return;
+    state_.lastCommandFailed = true;
+    return false;
   }
   const uint8_t tx = nextTx();
-  sendFrame(buildManualTracking(enabled, tx));
+  if (!sendFrame(buildManualTracking(enabled, tx))) {
+    state_.lastCommandFailed = true;
+    return false;
+  }
   trackingPending_ = true;
   trackingPendingTx_ = tx;
   trackingPendingValue_ = enabled;
   trackingPendingExpiryMs_ = millis() + 5000;
   state_.tracking = enabled;
   state_.trackingKnown = true;
+  state_.stateOptimistic = true;
+  state_.lastCommandFailed = false;
+  return true;
 }
 
-void SharkClient::setMotionVector(int slideVelocity, int panVelocity) {
+bool SharkClient::setMotionVector(int slideVelocity, int panVelocity) {
   if (!connected()) {
-    return;
+    state_.lastCommandFailed = true;
+    return false;
   }
-  sendFrame(buildMotionVector(slideVelocity, panVelocity, nextTx()));
+  if (slideVelocity == 0 && panVelocity == 0) {
+    return stopMotion();
+  }
+  // Use write-without-response for continuous joystick vectors so dragging
+  // never stalls LVGL or the BLE loop.
+  const bool ok = sendFrame(
+      buildMotionVector(slideVelocity, panVelocity, nextTx()), false);
+  if (ok) state_.manualMotionActive = true;
+  state_.lastCommandFailed = !ok;
+  return ok;
 }
 
-void SharkClient::stopMotion() {
-  setMotionVector(0, 0);
+bool SharkClient::stopMotion() {
+  if (!connected()) {
+    state_.manualMotionActive = false;
+    state_.lastCommandFailed = true;
+    return false;
+  }
+  // Retry stopMotion() up to 3 times with ATT write-with-response so a dropped
+  // packet never leaves the motor running.
+  bool ok = false;
+  for (uint8_t attempt = 0; attempt < 3; ++attempt) {
+    if (sendFrame(buildMotionVector(0, 0, nextTx()), true)) {
+      ok = true;
+      break;
+    }
+  }
+  if (ok) state_.manualMotionActive = false;
+  state_.lastCommandFailed = !ok;
+  return ok;
 }
 
 void SharkClient::onBleAdvertisement(

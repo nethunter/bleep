@@ -46,7 +46,7 @@ CommandStatus TascamX8Driver::dispatch(const DeviceCommand& command) {
   }
   switch (command.type) {
     case CommandType::Connect:
-      session_->client.startScan();
+      session_->client.retry();
       return CommandStatus::Succeeded;
     case CommandType::ForgetPairing:
       session_->client.forgetDevice();

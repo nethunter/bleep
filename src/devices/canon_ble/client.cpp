@@ -469,9 +469,8 @@ bool CanonBleClient::powerOn() {
 }
 
 bool CanonBleClient::powerOff() {
-  if (!connected() || state_.commandPending ||
-      (state_.recordingConfirmed &&
-       state_.recording == State::Recording::Recording)) {
+  if (!connected() || state_.commandPending || !state_.recordingConfirmed ||
+      state_.recording == State::Recording::Recording) {
     return false;
   }
   state_.phase = State::Phase::PoweringOff;
@@ -769,8 +768,8 @@ bool CanonBleClient::openCoreSession() {
     lockedAddr_[sizeof(lockedAddr_) - 1] = '\0';
     pairingChanged_ = true;
   }
-  // R6 II can be slower to emit the shooting-ready mode result after wake.
-  phaseDeadlineMs_ = millis() + 8000;
+  // Fall back to shooting mode 02 promptly when a body stays silent to wake 03.
+  phaseDeadlineMs_ = millis() + 2000;
   CANON_LOG.printf("canon core: wake 03 addr=%s locked=%s\n", targetAddr_,
                    lockedAddr_);
   if (!writeCommand(modeCommandChar_, buildModeCommand(kWakeMode))) {

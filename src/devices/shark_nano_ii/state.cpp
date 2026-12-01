@@ -25,6 +25,10 @@ void resetDeviceState(SharkState& state) {
   state.runProgressKnown = false;
   state.runPercent = 0.0f;
   state.runStateCode = kRunStop;
+  state.stateConfirmed = false;
+  state.stateOptimistic = false;
+  state.manualMotionActive = false;
+  state.lastCommandFailed = false;
   std::strncpy(state.runText, "idle", sizeof(state.runText) - 1);
   state.runText[sizeof(state.runText) - 1] = '\0';
 }
@@ -32,6 +36,8 @@ void resetDeviceState(SharkState& state) {
 void reduceFrame(SharkState& state, const ParsedFrame& frame) {
   if (frame.code == 0x08 && frame.data != nullptr && frame.dataLen == kTimingDataLen) {
     state.timingKnown = true;
+    state.stateConfirmed = true;
+    state.stateOptimistic = false;
     for (int i = 1; i < kKeypointCount; ++i) {
       const int base = 1 + (i - 1) * 4;
       state.speed[i] = frame.data[base + kTimingSpeedOffset];
@@ -42,6 +48,8 @@ void reduceFrame(SharkState& state, const ParsedFrame& frame) {
   if (frame.family == 0x06 && frame.code == 0x00 && frame.kind == 0x0029 &&
       frame.data != nullptr && frame.dataLen > 16 && frame.data[2] <= 100) {
     state.battery = frame.data[2];
+    state.stateConfirmed = true;
+    state.stateOptimistic = false;
   }
 
   if (frame.family == 0x06 && frame.code == 0x03 && frame.data != nullptr &&
@@ -52,6 +60,8 @@ void reduceFrame(SharkState& state, const ParsedFrame& frame) {
       state.present[i] = static_cast<size_t>(i) < flags && present[i] != 0;
     }
     state.presenceKnown = true;
+    state.stateConfirmed = true;
+    state.stateOptimistic = false;
   }
 
   RunProgress progress;
@@ -60,6 +70,8 @@ void reduceFrame(SharkState& state, const ParsedFrame& frame) {
   }
 
   state.runProgressKnown = true;
+  state.stateConfirmed = true;
+  state.stateOptimistic = false;
   const bool running = progress.stateCode == kRunStart || progress.stateCode == 0x06;
   if (running) {
     state.runStateCode = kRunStart;

@@ -24,10 +24,14 @@ bool GoProDriver::activate(const DeviceRecord& record) {
     session = new (std::nothrow) Session;
     if (session == nullptr) return false;
     session->instanceId = record.instanceId;
-    session->client.activate(record.bleAddress, record.bleAddressType,
-                             record.bleName[0] != '\0' ? record.bleName
-                                                        : record.displayName,
-                             record.paired);
+    if (!session->client.activate(
+            record.bleAddress, record.bleAddressType,
+            record.bleName[0] != '\0' ? record.bleName : record.displayName,
+            record.paired)) {
+      delete session;
+      session = nullptr;
+      return false;
+    }
     return true;
   }
   return false;
@@ -75,7 +79,7 @@ CommandStatus GoProDriver::dispatch(const DeviceCommand& command) {
   if (session == nullptr) return CommandStatus::Unavailable;
   switch (command.type) {
     case CommandType::Connect:
-      session->client.startScan();
+      session->client.retry();
       return CommandStatus::Succeeded;
     case CommandType::ForgetPairing:
       session->client.forgetDevice();

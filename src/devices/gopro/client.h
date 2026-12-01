@@ -17,13 +17,14 @@ class GoProClient : public studio::ble::BleCentralDelegate {
   using Link = GoProState::Link;
   using State = GoProState;
 
-  void activate(const char* address, uint8_t addressType, const char* name,
+  bool activate(const char* address, uint8_t addressType, const char* name,
                 bool paired);
   void deactivate();
   void loop();
   const State& state() const { return state_; }
   bool protocolReady() const;
   void startScan();
+  void retry();
   void forgetDevice();
   void forgetBond(const char* address, uint8_t addressType);
   bool setShutter(bool enabled);
@@ -50,7 +51,7 @@ class GoProClient : public studio::ble::BleCentralDelegate {
     uint8_t data[24] = {};
   };
 
-  void begin();
+  bool begin();
   void beginScan();
   void beginConnect();
   bool completeConnect();
@@ -86,7 +87,8 @@ class GoProClient : public studio::ble::BleCentralDelegate {
   bool hardwareResponsePending_ = false;
   bool encodingResponsePending_ = false;
   bool encodingQueryPending_ = false;
-  bool triedTwoByteStatus_ = false;
+  bool twoByteStatus_ = false;
+  bool triedFallbackStatus_ = false;
   bool commandRequested_ = false;
   bool sleepRequested_ = false;
   bool sleepResponseAccepted_ = false;

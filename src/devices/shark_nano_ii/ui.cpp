@@ -116,6 +116,7 @@ lv_obj_t* overlayScrim = nullptr;
 lv_obj_t* modal = nullptr;
 lv_obj_t* modalTitle = nullptr;
 lv_obj_t* modalPresence = nullptr;
+lv_obj_t* modalDeleteBtn = nullptr;
 lv_obj_t* speedRow = nullptr;
 lv_obj_t* speedSlider = nullptr;
 lv_obj_t* speedValue = nullptr;
@@ -138,6 +139,7 @@ int currentMain = 0;  // 0 = keypoints, 1 = run
 int modalSlot = -1;
 int modalHold = 0;
 bool modalOpen = false;
+bool modalDeleteArmed = false;
 
 int setSlot = -1;
 bool setOverlayOpen = false;
@@ -434,6 +436,7 @@ void onBack(lv_event_t*) {
 void closeModal() {
   modalOpen = false;
   modalSlot = -1;
+  modalDeleteArmed = false;
   destroyModalObjects();
   maybeDestroyScrim();
 }
@@ -452,6 +455,9 @@ void onKeyMain(lv_event_t* e) {
   }
   const shark::SharkClient::State& s = gShark.state();
   if (s.present[slot]) {
+    if (shark::isMotionActive(s) || joystickHeld) {
+      return;  // guard KeypointGo while the slider is already moving
+    }
     cancelPositioning();
     gShark.keypointGo(slot);
   } else if (slot == nextSettableSlot(s)) {
@@ -528,9 +534,40 @@ void onJoystick(lv_event_t* e) {
 }
 
 void onModalDelete(lv_event_t*) {
-  if (modalSlot >= 0) {
-    gShark.keypointDelete(modalSlot);
+  if (modalSlot < 0 || modalSlot >= shark::kKeypointCount) {
+    closeModal();
+    return;
   }
+  if (!modalDeleteArmed) {
+    modalDeleteArmed = true;
+    const shark::SharkClient::State& s = gShark.state();
+    int lastCascade = modalSlot;
+    for (int i = modalSlot + 1; i < shark::kKeypointCount; ++i) {
+      if (s.present[i]) lastCascade = i;
+    }
+    if (modalDeleteBtn != nullptr) {
+      lv_obj_set_style_bg_color(modalDeleteBtn, lv_color_hex(kColDanger), 0);
+      lv_obj_t* lbl = lv_obj_get_child(modalDeleteBtn, 0);
+      if (lbl != nullptr) {
+        lv_label_set_text(lbl, "Sure?");
+        lv_obj_set_style_text_color(lbl, lv_color_hex(kColText), 0);
+      }
+    }
+    if (modalPresence != nullptr) {
+      char warn[36];
+      if (lastCascade > modalSlot) {
+        snprintf(warn, sizeof(warn), "Tap Sure? to wipe %s-%s",
+                 kSlotLetters[modalSlot], kSlotLetters[lastCascade]);
+      } else {
+        snprintf(warn, sizeof(warn), "Tap Sure? to delete %s",
+                 kSlotLetters[modalSlot]);
+      }
+      lv_label_set_text(modalPresence, warn);
+      lv_obj_set_style_text_color(modalPresence, lv_color_hex(kColDanger), 0);
+    }
+    return;
+  }
+  gShark.keypointDelete(modalSlot);
   closeModal();
 }
 
@@ -786,6 +823,7 @@ void destroyModalObjects() {
   modal = nullptr;
   modalTitle = nullptr;
   modalPresence = nullptr;
+  modalDeleteBtn = nullptr;
   speedRow = nullptr;
   speedSlider = nullptr;
   speedValue = nullptr;
@@ -842,10 +880,10 @@ void buildModal() {
   lv_obj_set_size(closeBtn, 104, 36);
   lv_obj_align(closeBtn, LV_ALIGN_RIGHT_MID, -2, 0);
 
-  lv_obj_t* delBtn = makeButton(btnRow, "Delete", onModalDelete, nullptr, kColAbsent, UI_FONT_14);
-  lv_obj_set_size(delBtn, 58, 32);
-  lv_obj_align(delBtn, LV_ALIGN_LEFT_MID, 2, 0);
-  lv_obj_set_style_text_color(lv_obj_get_child(delBtn, 0), lv_color_hex(kColDanger), 0);
+  modalDeleteBtn = makeButton(btnRow, "Delete", onModalDelete, nullptr, kColAbsent, UI_FONT_14);
+  lv_obj_set_size(modalDeleteBtn, 58, 32);
+  lv_obj_align(modalDeleteBtn, LV_ALIGN_LEFT_MID, 2, 0);
+  lv_obj_set_style_text_color(lv_obj_get_child(modalDeleteBtn, 0), lv_color_hex(kColDanger), 0);
 
   // Fixed content above the footer keeps every control in the round safe area.
   lv_obj_t* content = lv_obj_create(modal);
@@ -1035,8 +1073,21 @@ void openModal(int slot) {
   }
   modalSlot = slot;
   modalOpen = true;
+  modalDeleteArmed = false;
   ensureScrim();
   buildModal();
+
+  if (modalDeleteBtn != nullptr) {
+    lv_obj_set_style_bg_color(modalDeleteBtn, lv_color_hex(kColAbsent), 0);
+    lv_obj_t* lbl = lv_obj_get_child(modalDeleteBtn, 0);
+    if (lbl != nullptr) {
+      lv_label_set_text(lbl, "Delete");
+      lv_obj_set_style_text_color(lbl, lv_color_hex(kColDanger), 0);
+    }
+  }
+  if (modalPresence != nullptr) {
+    lv_obj_set_style_text_color(modalPresence, lv_color_hex(kColMuted), 0);
+  }
 
   char title[16];
   snprintf(title, sizeof(title), "%s Settings", kSlotLetters[slot]);
@@ -1189,7 +1240,7 @@ void refreshRun(const shark::SharkClient::State& s) {
 }
 
 void refreshModal(const shark::SharkClient::State& s) {
-  if (!modalOpen || modalSlot < 0) {
+  if (!modalOpen || modalSlot < 0 || modalDeleteArmed) {
     return;
   }
   lv_label_set_text(modalPresence, s.present[modalSlot] ? "configured" : "not set");
@@ -1387,6 +1438,9 @@ void handleShortPress() {
     return;
   }
   if (currentMain == 1) {
+    if (shark::isMotionActive(gShark.state()) || joystickHeld) {
+      return;  // guard short-press Run while slider is already moving
+    }
     advanceRunState();
     return;
   }

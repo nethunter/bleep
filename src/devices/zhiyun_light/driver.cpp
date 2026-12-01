@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 
+#include <cstdio>
 #include <cstring>
 #include <new>
 
@@ -234,65 +235,159 @@ void ZhiyunLightDriver::deactivate(InstanceId instanceId) {
   }
 }
 
+void ZhiyunLightDriver::pumpSharedBus(uint32_t now) {
+  aputure_light::AputureLightRuntime* gateway = aputure_light::runtimeIfActive();
+  if (gateway == nullptr || !gateway->gatewayConnected()) {
+    sharedCache_.reset();
+    sharedBusWasBusy_ = false;
+    sharedBusQuietUntilMs_ = 0;
+    return;
+  }
+  const uint32_t generation = gateway->gatewayGeneration();
+  if (sharedCache_.generation != generation) {
+    sharedCache_.reset();
+    sharedBusWasBusy_ = false;
+    sharedBusQuietUntilMs_ = 0;
+  }
+
+  for (Session* session : sessions_) {
+    if (session != nullptr && session->sharedGateway &&
+        session->gatewayAttached && session->client.busBusy()) {
+      sharedBusWasBusy_ = true;
+      return;
+    }
+  }
+  if (sharedBusWasBusy_) {
+    sharedBusWasBusy_ = false;
+    sharedBusQuietUntilMs_ = now + 30;
+    return;
+  }
+  if (sharedBusQuietUntilMs_ != 0 &&
+      static_cast<int32_t>(now - sharedBusQuietUntilMs_) < 0) {
+    return;
+  }
+  sharedBusQuietUntilMs_ = 0;
+
+  // Priority 1: serialize queued runtime commands across shared 0xFEE9 members.
+  for (size_t offset = 0; offset < kMaxSessions; ++offset) {
+    const size_t idx = (sharedBusNextIndex_ + offset) % kMaxSessions;
+    Session* session = sessions_[idx];
+    if (session == nullptr || !session->sharedGateway ||
+        !session->gatewayAttached || !session->client.hasQueuedCommand()) {
+      continue;
+    }
+    sharedBusNextIndex_ = (idx + 1) % kMaxSessions;
+    if (session->client.startQueuedCommand()) {
+      sharedBusWasBusy_ = true;
+      return;
+    }
+  }
+
+  // Priority 2: attach newly activated or generation-rotated members serially.
+  for (Session* session : sessions_) {
+    if (session == nullptr || !session->sharedGateway) continue;
+    if (!session->gatewayAttached || session->gatewayGeneration != generation) {
+      if (session->gatewayGeneration == generation &&
+          static_cast<int32_t>(now - session->gatewayAttachRetryAt) < 0) {
+        continue;
+      }
+      session->client.detachShared();
+      session->gatewayAttached = session->client.attachShared(
+          gateway->gatewayClient(), gateway->gatewayLink(), &sharedCache_,
+          generation);
+      session->gatewayGeneration = generation;
+      session->gatewayAttachRetryAt =
+          session->gatewayAttached ? 0 : now + 1000;
+      session->offlineRetries = 0;
+      session->offlineRetryAt = 0;
+      if (session->gatewayAttached) {
+        sharedBusWasBusy_ = true;
+        return;
+      }
+    }
+  }
+
+  // Priority 3: recover temporarily offline shared members on bounded backoff
+  // when the shared bus is otherwise idle.
+  for (Session* session : sessions_) {
+    if (session == nullptr || !session->sharedGateway ||
+        !session->gatewayAttached) {
+      continue;
+    }
+    if (session->client.state().phase != zhiyun_light::ZhiyunLightState::Phase::Failed) {
+      session->offlineRetries = 0;
+      session->offlineRetryAt = 0;
+      continue;
+    }
+    if (session->offlineRetryAt == 0) {
+      const uint32_t delayMs =
+          session->offlineRetries == 0
+              ? 4000u
+              : (session->offlineRetries == 1 ? 8000u : 15000u);
+      session->offlineRetryAt = now + delayMs;
+      continue;
+    }
+    if (static_cast<int32_t>(now - session->offlineRetryAt) < 0) continue;
+    if (session->offlineRetries < 3) ++session->offlineRetries;
+    session->offlineRetryAt = 0;
+    if (session->client.retrySharedInit(&sharedCache_)) {
+      sharedBusWasBusy_ = true;
+      return;
+    }
+  }
+}
+
 void ZhiyunLightDriver::loop() {
   if (aputure_light::AputureLightRuntime* runtime =
           aputure_light::runtimeIfActive()) {
     runtime->loop();
   }
-  bool sharedInitializationInFlight = false;
+  const uint32_t now = millis();
+  aputure_light::AputureLightRuntime* gateway = aputure_light::runtimeIfActive();
+  const bool gatewayConnected = gateway != nullptr && gateway->gatewayConnected();
+  const uint32_t generation =
+      gateway != nullptr ? gateway->gatewayGeneration() : 0xffffffffu;
+  if (!gatewayConnected) {
+    sharedCache_.reset();
+    sharedBusWasBusy_ = false;
+    sharedBusQuietUntilMs_ = 0;
+  }
   for (Session* session : sessions_) {
     if (session == nullptr) continue;
-    if (session->sharedGateway) {
-      aputure_light::AputureLightRuntime* gateway = aputure_light::runtimeIfActive();
-      if (gateway == nullptr) continue;
-      const uint32_t generation = gateway->gatewayGeneration();
-      if (!gateway->gatewayConnected()) {
-        if (session->gatewayAttached) session->client.detachShared();
-        session->gatewayAttached = false;
-        session->gatewayGeneration = generation;
-        session->gatewayAttachRetryAt = 0;
-      } else if (!session->gatewayAttached ||
-                 session->gatewayGeneration != generation) {
-        if (sharedInitializationInFlight) {
-          session->client.loop();
-          continue;
-        }
-        const uint32_t now = millis();
-        if (session->gatewayGeneration == generation &&
-            static_cast<int32_t>(now - session->gatewayAttachRetryAt) < 0) {
-          session->client.loop();
-          continue;
-        }
-        session->client.detachShared();
-        session->gatewayAttached = session->client.attachShared(
-            gateway->gatewayClient(), gateway->gatewayLink());
-        session->gatewayGeneration = generation;
-        session->gatewayAttachRetryAt =
-            session->gatewayAttached ? 0 : now + 1000;
-      }
+    if (session->sharedGateway && !gatewayConnected) {
+      if (session->gatewayAttached) session->client.detachShared();
+      session->gatewayAttached = false;
+      session->gatewayGeneration = generation;
+      session->gatewayAttachRetryAt = 0;
+      session->offlineRetryAt = 0;
+      session->offlineRetries = 0;
     }
     session->client.loop();
-    const zhiyun_light::ZhiyunLightState::Phase phase =
-        session->client.state().phase;
-    if (session->sharedGateway && session->gatewayAttached &&
-        (phase == zhiyun_light::ZhiyunLightState::Phase::Initializing ||
-         phase == zhiyun_light::ZhiyunLightState::Phase::ReadingState)) {
-      sharedInitializationInFlight = true;
-    }
   }
+  pumpSharedBus(now);
 }
 
 CommandStatus ZhiyunLightDriver::dispatch(const DeviceCommand& command) {
   Session* session = find(command.instanceId);
   if (session == nullptr) return CommandStatus::Unavailable;
   zhiyun_light::ZhiyunLightClient& client = session->client;
+  CommandStatus status = CommandStatus::Unsupported;
   switch (command.type) {
     case CommandType::Connect:
       if (session->sharedGateway) {
         aputure_light::AputureLightRuntime* gateway = aputure_light::runtime();
-        return gateway != nullptr && gateway->acquireGateway(session->record)
-                   ? CommandStatus::Succeeded
-                   : CommandStatus::Unavailable;
+        if (gateway == nullptr || !gateway->acquireGateway(session->record)) {
+          return CommandStatus::Unavailable;
+        }
+        session->offlineRetries = 0;
+        session->offlineRetryAt = 0;
+        session->gatewayAttachRetryAt = 0;
+        if (session->gatewayAttached &&
+            client.state().phase == zhiyun_light::ZhiyunLightState::Phase::Failed) {
+          session->offlineRetryAt = millis();
+        }
+        pumpSharedBus(millis());
+        return CommandStatus::Succeeded;
       }
       return client.resumeConnection() ? CommandStatus::Succeeded
                                        : CommandStatus::Unavailable;
@@ -300,14 +395,17 @@ CommandStatus ZhiyunLightDriver::dispatch(const DeviceCommand& command) {
       client.forgetDevice();
       return CommandStatus::Succeeded;
     case CommandType::Refresh:
-      return client.refresh() ? CommandStatus::Succeeded
-                               : CommandStatus::Unavailable;
+      status = client.refresh() ? CommandStatus::Succeeded
+                                : CommandStatus::Unavailable;
+      break;
     case CommandType::TurnOn:
-      return client.setPower(true) ? CommandStatus::Succeeded
-                                    : CommandStatus::Unavailable;
-    case CommandType::TurnOff:
-      return client.setPower(false) ? CommandStatus::Succeeded
+      status = client.setPower(true) ? CommandStatus::Succeeded
                                      : CommandStatus::Unavailable;
+      break;
+    case CommandType::TurnOff:
+      status = client.setPower(false) ? CommandStatus::Succeeded
+                                      : CommandStatus::Unavailable;
+      break;
     case CommandType::SetLightCct:
     case CommandType::SetLightCctAndOn:
       if (!zhiyun_light::validCctCommand(command.value0, command.value1,
@@ -316,23 +414,29 @@ CommandStatus ZhiyunLightDriver::dispatch(const DeviceCommand& command) {
       // The look and the following power-on are one client transaction, so the
       // fixture never shows its previous look and the command stays pending
       // until both halves are confirmed.
-      return client.setCct(static_cast<uint16_t>(command.value0),
-                           static_cast<uint8_t>(command.value1),
-                           command.type == CommandType::SetLightCctAndOn)
-                 ? CommandStatus::Succeeded
-                 : CommandStatus::Unavailable;
+      status = client.setCct(static_cast<uint16_t>(command.value0),
+                             static_cast<uint8_t>(command.value1),
+                             command.type == CommandType::SetLightCctAndOn)
+                   ? CommandStatus::Succeeded
+                   : CommandStatus::Unavailable;
+      break;
     case CommandType::SetLightRgb:
     case CommandType::SetLightRgbAndOn:
       if (!zhiyun_light::validRgbCommand(command.value0, command.value1))
         return CommandStatus::InvalidArgument;
-      return client.setRgb(static_cast<uint32_t>(command.value0),
-                           static_cast<uint8_t>(command.value1),
-                           command.type == CommandType::SetLightRgbAndOn)
-                 ? CommandStatus::Succeeded
-                 : CommandStatus::Unavailable;
+      status = client.setRgb(static_cast<uint32_t>(command.value0),
+                             static_cast<uint8_t>(command.value1),
+                             command.type == CommandType::SetLightRgbAndOn)
+                   ? CommandStatus::Succeeded
+                   : CommandStatus::Unavailable;
+      break;
     default:
       return CommandStatus::Unsupported;
   }
+  if (status == CommandStatus::Succeeded && session->sharedGateway) {
+    pumpSharedBus(millis());
+  }
+  return status;
 }
 
 void ZhiyunLightDriver::cancelPendingCommand(InstanceId instanceId) {
@@ -394,11 +498,34 @@ bool ZhiyunLightDriver::lightControlState(InstanceId instanceId,
   out.rgbBrightness = out.brightness;
   out.rgb = state.rgb;
   out.rgbMode = out.supportsRgb && state.mode == zhiyun_light::ZhiyunLightState::Mode::Rgb;
-  std::strncpy(out.status, state.error[0] != '\0' ? state.error
-                                                   : (state.confirmed ? "Ready / confirmed"
-                                                                      : "State unknown"),
-               sizeof(out.status) - 1);
+  if (state.error[0] != '\0') {
+    std::strncpy(out.status, state.error, sizeof(out.status) - 1);
+  } else if (state.confirmed && state.brightnessLimited) {
+    std::snprintf(out.status, sizeof(out.status), "Ready (max %u%%)",
+                  static_cast<unsigned>(state.maxBrightness));
+  } else {
+    std::strncpy(out.status,
+                 state.confirmed ? "Ready / confirmed" : "State unknown",
+                 sizeof(out.status) - 1);
+  }
+  out.status[sizeof(out.status) - 1] = '\0';
   return true;
+}
+
+void ZhiyunLightDriver::forgetPairing(const DeviceRecord& record) {
+  if (Session* session = find(record.instanceId)) {
+    session->client.forgetDevice();
+  }
+  const bool acquiredTransient = !repositoryHeld_;
+  if (acquiredTransient && !studio::mesh::retainRepository()) return;
+  if (studio::mesh::repository().begin() &&
+      studio::mesh::removeNode(studio::mesh::repository().data(),
+                               record.instanceId)) {
+    studio::mesh::repository().save();
+  }
+  if (acquiredTransient) {
+    studio::mesh::releaseRepository();
+  }
 }
 
 bool ZhiyunLightDriver::cancelOnboarding(const DeviceRecord& record) {

@@ -32,9 +32,19 @@ struct SharkState {
   uint8_t runStateCode = kRunStop;
   bool runProgressKnown = false;
   float runPercent = 0.0f;
+  bool stateConfirmed = false;
+  bool stateOptimistic = false;
+  bool manualMotionActive = false;
+  bool lastCommandFailed = false;
 
   SharkState();
 };
+
+inline bool isMotionActive(const SharkState& state) {
+  return state.link == SharkState::Link::Connected &&
+         (state.runStateCode == kRunStart || state.runStateCode == 0x06 ||
+          state.manualMotionActive);
+}
 
 // Pure state reduction kept independent of Arduino, NimBLE, and LVGL so
 // captured notifications can be regression-tested on the host.

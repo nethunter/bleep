@@ -154,17 +154,49 @@ bool ZhiyunLightClient::activateShared(studio::InstanceId instanceId,
 }
 
 bool ZhiyunLightClient::attachShared(void* nativeClient,
-                              studio::ble::LinkHandle link) {
+                              studio::ble::LinkHandle link,
+                              SharedGatewayCache* cache,
+                              uint32_t generation) {
   if (!sharedTransport_ || nativeClient == nullptr ||
       link == studio::ble::kInvalidLinkHandle) return false;
   NimBLEClient* client = static_cast<NimBLEClient*>(nativeClient);
+  sharedCache_ = cache;
+  sharedCacheGeneration_ = generation;
+  quickSharedProbe_ = false;
   if (client_ == client && state_.phase == ZhiyunLightState::Phase::Ready) return true;
   client_ = client;
   linkHandle_ = link;
   setupPending_ = false;
   awaitingResponse_ = false;
+  verifyAtMs_ = 0;
   operation_ = Operation::None;
+  pendingRequest_ = {};
   return client_->isConnected() && completeConnect();
+}
+
+bool ZhiyunLightClient::retrySharedInit(SharedGatewayCache* cache) {
+  if (!sharedTransport_ || client_ == nullptr || !client_->isConnected() ||
+      writeCharacteristic_ == nullptr || notifyCharacteristic_ == nullptr ||
+      busBusy()) {
+    return false;
+  }
+  if (cache != nullptr) sharedCache_ = cache;
+  quickSharedProbe_ = true;
+  scanner_.reset();
+  awaitingResponse_ = false;
+  verifyAtMs_ = 0;
+  initializationReadyAtMs_ = 0;
+  operation_ = Operation::Initialize;
+  step_ = (sharedCache_ != nullptr && sharedCache_->gatewayQueried) ? 3 : 0;
+  state_.link = ZhiyunLightState::Link::Connected;
+  state_.phase = ZhiyunLightState::Phase::Initializing;
+  state_.error[0] = '\0';
+  if (!sendInitializationStep()) {
+    operation_ = Operation::None;
+    state_.phase = ZhiyunLightState::Phase::Failed;
+    return false;
+  }
+  return true;
 }
 
 void ZhiyunLightClient::detachShared() {
@@ -172,8 +204,13 @@ void ZhiyunLightClient::detachShared() {
   client_ = nullptr;
   writeCharacteristic_ = nullptr;
   notifyCharacteristic_ = nullptr;
+  sharedCache_ = nullptr;
+  sharedCacheGeneration_ = 0xffffffffu;
+  quickSharedProbe_ = false;
   awaitingResponse_ = false;
+  verifyAtMs_ = 0;
   operation_ = Operation::None;
+  pendingRequest_ = {};
   initializationReadyAtMs_ = 0;
   state_.link = ZhiyunLightState::Link::Disconnected;
   state_.phase = ZhiyunLightState::Phase::Idle;
@@ -185,6 +222,7 @@ void ZhiyunLightClient::cancelPendingCommand() {
   powerOnAfterLook_ = false;
   awaitingResponse_ = false;
   operation_ = Operation::None;
+  pendingRequest_ = {};
   verifyAtMs_ = 0;
   responseDeadlineMs_ = 0;
   verificationAttempts_ = 0;
@@ -234,7 +272,12 @@ void ZhiyunLightClient::deactivate() {
   }
   setupPending_ = false;
   awaitingResponse_ = false;
+  verifyAtMs_ = 0;
   operation_ = Operation::None;
+  pendingRequest_ = {};
+  sharedCache_ = nullptr;
+  sharedCacheGeneration_ = 0xffffffffu;
+  quickSharedProbe_ = false;
   provisioner_.cancel();
   provisioningDeadlineMs_ = 0;
   initializationReadyAtMs_ = 0;
@@ -298,9 +341,11 @@ void ZhiyunLightClient::loop() {
         static_cast<unsigned>(operation_), step_, expectedCommand_, selector(),
         sharedTransport_ ? 1u : 0u);
     if (operation_ == Operation::Initialize) {
+      operation_ = Operation::None;
+      awaitingResponse_ = false;
+      quickSharedProbe_ = false;
       if (onboardingSelectionActive_) {
         returnToOnboardingPicker("Initialization timeout");
-        awaitingResponse_ = false;
         return;
       }
       state_.phase = ZhiyunLightState::Phase::Failed;
@@ -308,7 +353,6 @@ void ZhiyunLightClient::loop() {
                    sizeof(state_.error) - 1);
       state_.error[sizeof(state_.error) - 1] = '\0';
       markProtocolFailed();
-      awaitingResponse_ = false;
       return;
     }
     awaitingResponse_ = false;
@@ -330,6 +374,47 @@ bool ZhiyunLightClient::protocolReady() const {
          state_.phase == ZhiyunLightState::Phase::Ready &&
          (sharedTransport_ ||
           studio::ble::bleCentral().protocolReady(linkHandle_));
+}
+
+bool ZhiyunLightClient::busBusy() const {
+  return operation_ != Operation::None || awaitingResponse_ ||
+         verifyAtMs_ != 0 || initializationReadyAtMs_ != 0;
+}
+
+bool ZhiyunLightClient::hasQueuedCommand() const {
+  return pendingRequest_.kind != PendingKind::None;
+}
+
+bool ZhiyunLightClient::startQueuedCommand() {
+  if (pendingRequest_.kind == PendingKind::None || busBusy()) return false;
+  const PendingRequest req = pendingRequest_;
+  pendingRequest_ = {};
+  if (!protocolReady()) {
+    finishCommand(false, "Light unavailable");
+    return false;
+  }
+  bool started = false;
+  switch (req.kind) {
+    case PendingKind::Power:
+      started = executePower(req.power);
+      break;
+    case PendingKind::Cct:
+      started = executeCct(req.kelvin, req.brightness, req.powerOnAfterLook);
+      break;
+    case PendingKind::Rgb:
+      started = executeRgb(req.rgb, req.brightness, req.powerOnAfterLook);
+      break;
+    case PendingKind::Refresh:
+      started = executeRefresh();
+      break;
+    case PendingKind::None:
+      return false;
+  }
+  if (!started) {
+    finishCommand(false, "Write failed");
+    return false;
+  }
+  return true;
 }
 
 bool ZhiyunLightClient::ownsNotifyCharacteristic(
@@ -383,8 +468,11 @@ bool ZhiyunLightClient::sendQuery(uint16_t command, const uint8_t* payload,
   // Initialization has no external deadline, but a state read-back competes
   // with the scene runner's action budget. Routed replies arrive well inside
   // 900 ms, so a shorter deadline buys retries instead of one long stall.
-  responseDeadlineMs_ =
-      millis() + (operation_ == Operation::Initialize ? 2000u : 900u);
+  const uint32_t timeoutMs =
+      operation_ == Operation::Initialize
+          ? (quickSharedProbe_ ? 1200u : 2000u)
+          : 900u;
+  responseDeadlineMs_ = millis() + timeoutMs;
   return true;
 }
 
@@ -443,27 +531,52 @@ bool ZhiyunLightClient::sendInitializationStep() {
 bool ZhiyunLightClient::completeConnect() {
   if (provisioningLink_) return setupProvisioning();
   const uint32_t started = millis();
-  NimBLERemoteService* service =
-      client_->getService(NimBLEUUID(kControlServiceUuid));
-  if (service == nullptr) return false;
-  writeCharacteristic_ =
-      service->getCharacteristic(NimBLEUUID(kWriteCharacteristicUuid));
-  notifyCharacteristic_ =
-      service->getCharacteristic(NimBLEUUID(kNotifyCharacteristicUuid));
-  if (writeCharacteristic_ == nullptr || notifyCharacteristic_ == nullptr ||
-      !notifyCharacteristic_->subscribe(true, notifyTrampoline, true)) {
-    writeCharacteristic_ = nullptr;
-    notifyCharacteristic_ = nullptr;
-    return false;
+  bool reusedCachedHandles = false;
+  if (sharedTransport_ && sharedCache_ != nullptr &&
+      sharedCache_->nativeClient == client_ &&
+      sharedCache_->generation == sharedCacheGeneration_ &&
+      sharedCache_->writeCharacteristic != nullptr &&
+      sharedCache_->notifyCharacteristic != nullptr) {
+    writeCharacteristic_ = static_cast<NimBLERemoteCharacteristic*>(
+        sharedCache_->writeCharacteristic);
+    notifyCharacteristic_ = static_cast<NimBLERemoteCharacteristic*>(
+        sharedCache_->notifyCharacteristic);
+    reusedCachedHandles = true;
+  } else {
+    NimBLERemoteService* service =
+        client_->getService(NimBLEUUID(kControlServiceUuid));
+    if (service == nullptr) return false;
+    writeCharacteristic_ =
+        service->getCharacteristic(NimBLEUUID(kWriteCharacteristicUuid));
+    notifyCharacteristic_ =
+        service->getCharacteristic(NimBLEUUID(kNotifyCharacteristicUuid));
+    if (writeCharacteristic_ == nullptr || notifyCharacteristic_ == nullptr ||
+        !notifyCharacteristic_->subscribe(true, notifyTrampoline, true)) {
+      writeCharacteristic_ = nullptr;
+      notifyCharacteristic_ = nullptr;
+      return false;
+    }
+    if (sharedTransport_ && sharedCache_ != nullptr) {
+      sharedCache_->nativeClient = client_;
+      sharedCache_->generation = sharedCacheGeneration_;
+      sharedCache_->writeCharacteristic = writeCharacteristic_;
+      sharedCache_->notifyCharacteristic = notifyCharacteristic_;
+      sharedCache_->gatewayQueried = false;
+    }
   }
   scanner_.reset();
   sequence_ = 2;
-  step_ = 0;
+  step_ = (sharedTransport_ && sharedCache_ != nullptr &&
+           sharedCache_->gatewayQueried)
+              ? 3
+              : 0;
   operation_ = Operation::Initialize;
   state_.link = ZhiyunLightState::Link::Connected;
   state_.phase = ZhiyunLightState::Phase::Initializing;
   studio::ble::logTiming(
-      "zhiyun_light", linkHandle_, "gatt_setup", millis() - started,
+      "zhiyun_light", linkHandle_,
+      reusedCachedHandles ? "gatt_setup_cached" : "gatt_setup",
+      millis() - started,
       millis() - studio::ble::bleCentral().timingStartedAt(linkHandle_), "ok");
   return sendInitializationStep();
 }
@@ -508,9 +621,9 @@ bool ZhiyunLightClient::finishProvisioning() {
   if (!provisioner_.complete() || instanceId_ == studio::kInvalidInstanceId)
     return false;
   studio::mesh::StoreData& meshData = studio::mesh::repository().data();
-  const studio::mesh::StoreData previous = meshData;
+  // Heap-allocate the rollback snapshot instead of copying ~1.8 KB onto loop().
   studio::mesh::StoreData* snapshot =
-      new (std::nothrow) studio::mesh::StoreData(previous);
+      new (std::nothrow) studio::mesh::StoreData(meshData);
   if (snapshot == nullptr) return false;
   studio::mesh::NodeRecord node;
   node.instanceId = instanceId_;
@@ -536,7 +649,7 @@ bool ZhiyunLightClient::finishProvisioning() {
   meshData.network.nextUnicastAddress =
       static_cast<uint16_t>(node.unicastAddress + node.elementCount);
   if (!studio::mesh::repository().save()) {
-    meshData = previous;
+    meshData = *snapshot;
     delete snapshot;
     return false;
   }
@@ -638,6 +751,8 @@ void ZhiyunLightClient::handleFrame(const ParsedFrame& frame) {
     else if (frame.command == kCommandPower)
       valid = parsePower(frame, state_.on, selector());
     if (!valid) {
+      operation_ = Operation::None;
+      quickSharedProbe_ = false;
       ZHIYUN_LIGHT_LOG.printf(
           "zhiyun_light event=unexpected_response instance=%lu step=%u "
           "command=0x%04x selector=%u payload=",
@@ -659,8 +774,13 @@ void ZhiyunLightClient::handleFrame(const ParsedFrame& frame) {
       return;
     }
     ++step_;
+    if (step_ == 3 && sharedTransport_ && sharedCache_ != nullptr) {
+      sharedCache_->gatewayQueried = true;
+    }
     if (step_ == 7) finishInitialization();
     else if (!sendInitializationStep()) {
+      operation_ = Operation::None;
+      quickSharedProbe_ = false;
       if (onboardingSelectionActive_) {
         returnToOnboardingPicker("Initialization write failed");
         return;
@@ -682,14 +802,22 @@ void ZhiyunLightClient::handleFrame(const ParsedFrame& frame) {
   } else if (operation_ == Operation::Cct) {
     if (step_ == 0) {
       float actual = 0.0f;
-      valid = parseBrightness(frame, actual, selector()) &&
-              std::fabs(actual - desiredBrightness_) <= 0.05f;
+      const bool parsed = parseBrightness(frame, actual, selector());
+      bool clamped = false;
+      valid = parsed && std::fabs(actual - desiredBrightness_) <= 0.05f;
       state_.verificationField = 1;
       state_.readbackBrightness = actual;
+      if (parsed && !valid) {
+        clamped = noteBrightnessLimit(actual);
+        if (clamped) valid = true;
+      }
       if (valid) {
         state_.brightness = actual;
-        if (actual > state_.maxBrightness) {
-          state_.maxBrightness = static_cast<uint8_t>(actual + 0.5f);
+        if (!clamped) {
+          state_.brightnessLimited = false;
+          if (actual > state_.maxBrightness) {
+            state_.maxBrightness = static_cast<uint8_t>(actual + 0.5f);
+          }
         }
         step_ = 1;
         verificationAttempts_ = 0;
@@ -711,7 +839,6 @@ void ZhiyunLightClient::handleFrame(const ParsedFrame& frame) {
         state_.mode = ZhiyunLightState::Mode::Cct;
       }
     }
-    if (!valid && step_ == 0) noteBrightnessLimit(state_.readbackBrightness);
     if (!valid && retryVerification()) return;
   } else if (operation_ == Operation::Rgb) {
     if (step_ == 0) {
@@ -732,17 +859,27 @@ void ZhiyunLightClient::handleFrame(const ParsedFrame& frame) {
       if (valid) state_.saturation = state_.readbackSaturation;
     } else {
       float actual = 0.0f;
-      valid = parseBrightness(frame, actual, selector()) &&
-              std::fabs(actual - desiredBrightness_) <= 0.05f;
+      const bool parsed = parseBrightness(frame, actual, selector());
+      bool clamped = false;
+      valid = parsed && std::fabs(actual - desiredBrightness_) <= 0.05f;
       state_.verificationField = 1;
       state_.readbackBrightness = actual;
+      if (parsed && !valid) {
+        clamped = noteBrightnessLimit(actual);
+        if (clamped) valid = true;
+      }
       if (valid) {
         state_.brightness = actual;
+        if (!clamped) {
+          state_.brightnessLimited = false;
+          if (actual > state_.maxBrightness) {
+            state_.maxBrightness = static_cast<uint8_t>(actual + 0.5f);
+          }
+        }
         state_.rgb = desiredRgb_;
         state_.mode = ZhiyunLightState::Mode::Rgb;
       }
     }
-    if (!valid && step_ == 2) noteBrightnessLimit(state_.readbackBrightness);
     if (!valid && retryVerification()) return;
     if (valid && step_ < 2) {
       ++step_;
@@ -751,14 +888,35 @@ void ZhiyunLightClient::handleFrame(const ParsedFrame& frame) {
       return;
     }
   } else if (operation_ == Operation::Refresh) {
+    const uint8_t lastStep = supportsRgb(state_.model) ? 5 : 2;
     if (step_ == 0) {
       valid = parseBrightness(frame, state_.brightness, selector());
     } else if (step_ == 1) {
       valid = parseCct(frame, state_.kelvin, selector());
-    } else {
+    } else if (step_ == 2) {
       valid = parsePower(frame, state_.on, selector());
+    } else if (step_ == 3) {
+      // Mode query (0x0006): update mode if payload carries selector + 80 00 + mode.
+      valid = true;
+      if (frame.payload != nullptr && frame.payloadLength >= 4 &&
+          frame.payload[0] == selector() && frame.payload[1] == 0x80 &&
+          frame.payload[2] == 0x00) {
+        if (frame.payload[3] == 0x01) state_.mode = ZhiyunLightState::Mode::Rgb;
+        else if (frame.payload[3] == 0x00) state_.mode = ZhiyunLightState::Mode::Cct;
+      }
+    } else if (step_ == 4) {
+      float actual = 0.0f;
+      valid = parseHue(frame, actual, selector(), false);
+      if (valid) state_.hue = static_cast<uint16_t>(actual + 0.5f);
+    } else {
+      float actual = 0.0f;
+      valid = parseSaturation(frame, actual, selector(), false);
+      if (valid) {
+        state_.saturation = static_cast<uint8_t>(actual + 0.5f);
+        state_.rgb = hsvToRgb(state_.hue, state_.saturation);
+      }
     }
-    if (valid && step_ < 2) {
+    if (valid && step_ < lastStep) {
       ++step_;
       if (!sendVerificationStep()) finishCommand(false, "Refresh failed");
       return;
@@ -779,12 +937,12 @@ void ZhiyunLightClient::handleFrame(const ParsedFrame& frame) {
 
 void ZhiyunLightClient::finishInitialization() {
   operation_ = Operation::None;
+  quickSharedProbe_ = false;
   if (sharedTransport_) {
-    // The proprietary gateway can drop a member write issued in the same loop
-    // turn as another member's final setup reply. Keep readiness false until
-    // the shared characteristic has had a short quiet interval.
+    // Give the shared gateway a short quiet interval before releasing the bus
+    // to the next member or command.
     state_.phase = ZhiyunLightState::Phase::ReadingState;
-    initializationReadyAtMs_ = millis() + 300;
+    initializationReadyAtMs_ = millis() + 100;
     return;
   }
   markInitializationReady();
@@ -821,8 +979,7 @@ bool ZhiyunLightClient::beginPowerStage(bool on) {
   return true;
 }
 
-bool ZhiyunLightClient::setPower(bool on) {
-  if (!protocolReady() || state_.commandPending) return false;
+bool ZhiyunLightClient::executePower(bool on) {
   powerOnAfterLook_ = false;
   state_.requestedKelvin = 0;
   state_.readbackKelvin = 0;
@@ -832,10 +989,8 @@ bool ZhiyunLightClient::setPower(bool on) {
   return true;
 }
 
-bool ZhiyunLightClient::setCct(uint16_t kelvin, uint8_t brightness,
-                               bool powerOnAfterLook) {
-  if (!protocolReady() || state_.commandPending || kelvin < kMinKelvin ||
-      kelvin > kMaxKelvin || brightness > 100) return false;
+bool ZhiyunLightClient::executeCct(uint16_t kelvin, uint8_t brightness,
+                                   bool powerOnAfterLook) {
   const uint16_t normalizedKelvin = normalizeCct(kelvin);
   // The X100 can acknowledge two immediate writes while dropping the first
   // state change. Apply and confirm brightness before sending CCT.
@@ -861,11 +1016,8 @@ bool ZhiyunLightClient::setCct(uint16_t kelvin, uint8_t brightness,
   return true;
 }
 
-bool ZhiyunLightClient::setRgb(uint32_t rgb, uint8_t brightness,
-                               bool powerOnAfterLook) {
-  if (!protocolReady() || state_.commandPending ||
-      !supportsRgb(state_.model) || rgb > 0xffffff || brightness > 100)
-    return false;
+bool ZhiyunLightClient::executeRgb(uint32_t rgb, uint8_t brightness,
+                                   bool powerOnAfterLook) {
   desiredRgb_ = rgb;
   rgbToHsv(rgb, desiredHue_, desiredSaturation_);
   desiredBrightness_ = brightness;
@@ -896,8 +1048,7 @@ bool ZhiyunLightClient::setRgb(uint32_t rgb, uint8_t brightness,
   return false;
 }
 
-bool ZhiyunLightClient::refresh() {
-  if (!protocolReady() || state_.commandPending) return false;
+bool ZhiyunLightClient::executeRefresh() {
   operation_ = Operation::Refresh;
   step_ = 0;
   verificationAttempts_ = 0;
@@ -909,15 +1060,84 @@ bool ZhiyunLightClient::refresh() {
   return false;
 }
 
+bool ZhiyunLightClient::setPower(bool on) {
+  if (!protocolReady() || state_.commandPending) return false;
+  if (sharedTransport_) {
+    pendingRequest_ = {};
+    pendingRequest_.kind = PendingKind::Power;
+    pendingRequest_.power = on;
+    state_.commandPending = true;
+    state_.lastCommandFailed = false;
+    return true;
+  }
+  return executePower(on);
+}
+
+bool ZhiyunLightClient::setCct(uint16_t kelvin, uint8_t brightness,
+                               bool powerOnAfterLook) {
+  if (!protocolReady() || state_.commandPending || kelvin < kMinKelvin ||
+      kelvin > kMaxKelvin || brightness > 100) return false;
+  if (sharedTransport_) {
+    pendingRequest_ = {};
+    pendingRequest_.kind = PendingKind::Cct;
+    pendingRequest_.kelvin = kelvin;
+    pendingRequest_.brightness = brightness;
+    pendingRequest_.powerOnAfterLook = powerOnAfterLook;
+    state_.commandPending = true;
+    state_.lastCommandFailed = false;
+    return true;
+  }
+  return executeCct(kelvin, brightness, powerOnAfterLook);
+}
+
+bool ZhiyunLightClient::setRgb(uint32_t rgb, uint8_t brightness,
+                               bool powerOnAfterLook) {
+  if (!protocolReady() || state_.commandPending ||
+      !supportsRgb(state_.model) || rgb > 0xffffff || brightness > 100)
+    return false;
+  if (sharedTransport_) {
+    pendingRequest_ = {};
+    pendingRequest_.kind = PendingKind::Rgb;
+    pendingRequest_.rgb = rgb;
+    pendingRequest_.brightness = brightness;
+    pendingRequest_.powerOnAfterLook = powerOnAfterLook;
+    state_.commandPending = true;
+    state_.lastCommandFailed = false;
+    return true;
+  }
+  return executeRgb(rgb, brightness, powerOnAfterLook);
+}
+
+bool ZhiyunLightClient::refresh() {
+  if (!protocolReady() || state_.commandPending) return false;
+  if (sharedTransport_) {
+    pendingRequest_ = {};
+    pendingRequest_.kind = PendingKind::Refresh;
+    state_.commandPending = true;
+    state_.lastCommandFailed = false;
+    return true;
+  }
+  return executeRefresh();
+}
+
 bool ZhiyunLightClient::sendVerificationStep() {
+  if (operation_ == Operation::Refresh && step_ == 3) {
+    const uint8_t modePayload[] = {selector(), 0x80, 0x00, 0x00};
+    return sendQuery(kCommandMode, modePayload, sizeof(modePayload));
+  }
   uint16_t command = kCommandPower;
   if (operation_ == Operation::Rgb) {
     command = step_ == 0 ? kCommandHue
                          : (step_ == 1 ? kCommandSaturation
                                        : kCommandBrightness);
-  } else if (operation_ == Operation::Cct || operation_ == Operation::Refresh) {
-    command = step_ == 0 ? kCommandBrightness
-                        : (step_ == 1 ? kCommandCct : kCommandPower);
+  } else if (operation_ == Operation::Cct) {
+    command = step_ == 0 ? kCommandBrightness : kCommandCct;
+  } else if (operation_ == Operation::Refresh) {
+    if (step_ == 0) command = kCommandBrightness;
+    else if (step_ == 1) command = kCommandCct;
+    else if (step_ == 2) command = kCommandPower;
+    else if (step_ == 4) command = kCommandHue;
+    else command = kCommandSaturation;
   }
   return sendQuery(command);
 }
@@ -972,20 +1192,11 @@ bool ZhiyunLightClient::retryVerification(bool afterTimeout) {
   return true;
 }
 
-void ZhiyunLightClient::noteBrightnessLimit(float actual) {
-  // The fixture silently clamps brightness to its supply ceiling and then
-  // reports that clamped level. Two identical readbacks below the request
-  // separate a real ceiling from ordinary setter latency, and unlike the
-  // previous heuristic this still holds when the fixture did move, just not
-  // as far as asked (100% requested, 80% delivered on a limited supply).
-  if (actual + 0.05f >= desiredBrightness_) {
-    previousBrightnessReadback_ = actual;
-    return;
-  }
-  if (previousBrightnessReadback_ >= 0.0f &&
-      std::fabs(previousBrightnessReadback_ - actual) <= 0.05f) {
-    state_.brightnessLimited = true;
-    state_.maxBrightness = static_cast<uint8_t>(actual + 0.5f);
+bool ZhiyunLightClient::noteBrightnessLimit(float actual) {
+  const bool clamped = detectBrightnessLimit(
+      desiredBrightness_, actual, previousBrightnessReadback_,
+      state_.brightnessLimited, state_.maxBrightness);
+  if (clamped) {
     state_.brightness = actual;
     ZHIYUN_LIGHT_LOG.printf(
         "zhiyun_light event=brightness_limit instance=%lu requested=%g "
@@ -993,7 +1204,7 @@ void ZhiyunLightClient::noteBrightnessLimit(float actual) {
         static_cast<unsigned long>(instanceId_),
         static_cast<double>(desiredBrightness_), static_cast<double>(actual));
   }
-  previousBrightnessReadback_ = actual;
+  return clamped;
 }
 
 void ZhiyunLightClient::finishCommand(bool success, const char* error) {

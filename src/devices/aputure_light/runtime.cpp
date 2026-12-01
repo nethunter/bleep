@@ -197,6 +197,9 @@ bool AputureLightRuntime::completeProvisioning() { return false; }
 bool AputureLightRuntime::configureNext() { return false; }
 bool AputureLightRuntime::sendAccess(studio::InstanceId, const uint8_t*, size_t) { return false; }
 bool AputureLightRuntime::sendAccessTo(uint16_t, const uint8_t*, size_t) { return false; }
+bool AputureLightRuntime::enqueueProxyPdu(const uint8_t*, size_t) { return false; }
+void AputureLightRuntime::pumpProxyTx(uint32_t) {}
+void AputureLightRuntime::clearProxyTxQueue() {}
 uint16_t AputureLightRuntime::controlGroupFor(studio::InstanceId) const { return 0; }
 void AputureLightRuntime::fail(Session& s, const char* error) { s.state.phase = AputureLightState::Phase::Failed; std::strncpy(s.state.error, error, sizeof(s.state.error)-1); }
 void AputureLightRuntime::updateSharedReady() {}
@@ -207,6 +210,7 @@ studio::InstanceId AputureLightRuntime::preferredGatewayInstance() const {
   }
   return studio::kInvalidInstanceId;
 }
+bool AputureLightRuntime::currentProxySatisfiesActive() const { return true; }
 bool AputureLightRuntime::hasActiveUsers() const {
   return preferredGatewayInstance() != studio::kInvalidInstanceId;
 }
@@ -229,6 +233,8 @@ void AputureLightRuntime::returnToOnboardingPicker(const char*) {}
 #include "devices/aputure_light/crypto.h"
 #include "devices/aputure_light/protocol.h"
 #include "devices/zhiyun_light/ble_match.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 
 #if ARDUINO_USB_CDC_ON_BOOT
 #define APUTURE_LIGHT_LOG Serial0
@@ -275,7 +281,15 @@ AputureLightRuntime* runtime() {
   return runtimeInstance;
 }
 AputureLightRuntime* runtimeIfActive() { return runtimeInstance; }
-AputureLightRuntime::~AputureLightRuntime() { delete proxyTransport_; }
+AputureLightRuntime::~AputureLightRuntime() {
+  if (notifyQueue_ != nullptr) {
+    vQueueDelete(static_cast<QueueHandle_t>(notifyQueue_));
+    notifyQueue_ = nullptr;
+  }
+  delete provisioningSnapshot_;
+  provisioningSnapshot_ = nullptr;
+  delete proxyTransport_;
+}
 void releaseRuntimeIfIdle() {
   if (runtimeInstance != nullptr && runtimeInstance->idle()) {
     if (activeRuntime == runtimeInstance) activeRuntime = nullptr;
@@ -401,6 +415,12 @@ bool AputureLightRuntime::gatewayRequiresZhiyunControl() const {
                                            studio::mesh::repository().data());
 }
 
+bool AputureLightRuntime::currentProxySatisfiesActive() const {
+  if (!connected_ || provisioningLink_) return false;
+  if (gatewayRequiresZhiyunControl()) return connectedPeerIsZhiyun_;
+  return true;
+}
+
 bool AputureLightRuntime::hasActiveUsers() const {
   return preferredGatewayInstance() != studio::kInvalidInstanceId;
 }
@@ -432,10 +452,16 @@ bool AputureLightRuntime::acquireGateway(const studio::DeviceRecord& record) {
     }
     return false;
   }
+  if (currentProxySatisfiesActive()) {
+    linkInstance_ = preferred;
+    return true;
+  }
   if (linkInstance_ != preferred) {
     linkInstance_ = preferred;
     provisioningLink_ = false;
     connected_ = false;
+    connectedPeerIsZhiyun_ = false;
+    clearProxyTxQueue();
     ++gatewayGeneration_;
     studio::ble::bleCentral().disconnect(link_, false);
   } else if (!connected_) {
@@ -456,6 +482,8 @@ void AputureLightRuntime::releaseGateway(studio::InstanceId instanceId) {
     studio::ble::bleCentral().release(link_);
     link_ = studio::ble::kInvalidLinkHandle;
     connected_ = false;
+    connectedPeerIsZhiyun_ = false;
+    clearProxyTxQueue();
     dataIn_ = nullptr;
     configAwaitingStatus_ = false;
     configBatch_ = NetworkPduBatch{};
@@ -467,9 +495,13 @@ void AputureLightRuntime::releaseGateway(studio::InstanceId instanceId) {
   const studio::InstanceId preferred = preferredGatewayInstance();
   if (preferred != studio::kInvalidInstanceId && preferred != linkInstance_) {
     linkInstance_ = preferred;
-    connected_ = false;
-    ++gatewayGeneration_;
-    studio::ble::bleCentral().disconnect(link_, false);
+    if (!currentProxySatisfiesActive()) {
+      connected_ = false;
+      connectedPeerIsZhiyun_ = false;
+      clearProxyTxQueue();
+      ++gatewayGeneration_;
+      studio::ble::bleCentral().disconnect(link_, false);
+    }
   }
 }
 
@@ -487,6 +519,8 @@ void AputureLightRuntime::deactivate(studio::InstanceId id) {
     studio::ble::bleCentral().release(link_);
     link_ = studio::ble::kInvalidLinkHandle;
     connected_ = false;
+    connectedPeerIsZhiyun_ = false;
+    clearProxyTxQueue();
     dataIn_ = nullptr;
     activeRuntime = nullptr;
     ++gatewayGeneration_;
@@ -494,14 +528,22 @@ void AputureLightRuntime::deactivate(studio::InstanceId id) {
     const studio::InstanceId preferred = preferredGatewayInstance();
     if (preferred != studio::kInvalidInstanceId) {
       linkInstance_ = preferred;
-      connected_ = false;
-      ++gatewayGeneration_;
-      studio::ble::bleCentral().disconnect(link_, false);
+      if (!currentProxySatisfiesActive()) {
+        connected_ = false;
+        connectedPeerIsZhiyun_ = false;
+        clearProxyTxQueue();
+        ++gatewayGeneration_;
+        studio::ble::bleCentral().disconnect(link_, false);
+      }
     }
   }
 }
 
 bool AputureLightRuntime::beginLink(studio::InstanceId id, bool provisioning) {
+  if (notifyQueue_ == nullptr) {
+    notifyQueue_ = xQueueCreate(kNotifyQueueDepth, sizeof(Notification));
+    if (notifyQueue_ == nullptr) return false;
+  }
   studio::ble::ConnectPolicy policy;
   policy.security = studio::ble::SecurityPolicy::None;
   policy.directAttemptsBeforeScan = 1;
@@ -670,12 +712,13 @@ bool AputureLightRuntime::rollbackPendingProvision() {
   if (provisioningSnapshot_ == nullptr) return true;
   const uint32_t sequenceHighWater =
       studio::mesh::repository().data().network.sequenceHighWater;
-  StoreData restored = *provisioningSnapshot_;
+  // Mutate the heap-allocated snapshot directly to avoid copying ~1.8 KB onto
+  // the loop() stack.
   if (sequenceHighWater >
-      restored.network.sequenceHighWater) {
-    restored.network.sequenceHighWater = sequenceHighWater;
+      provisioningSnapshot_->network.sequenceHighWater) {
+    provisioningSnapshot_->network.sequenceHighWater = sequenceHighWater;
   }
-  if (!studio::mesh::repository().replace(restored)) return false;
+  if (!studio::mesh::repository().replace(*provisioningSnapshot_)) return false;
   delete provisioningSnapshot_;
   provisioningSnapshot_ = nullptr;
   if (Session* session = sessionFor(linkInstance_)) session->pairingDirty = false;
@@ -734,6 +777,8 @@ void AputureLightRuntime::onBleEvent(studio::ble::LinkHandle link,
     }
   } else if (event.type == studio::ble::EventType::Disconnected) {
     connected_ = false;
+    connectedPeerIsZhiyun_ = false;
+    clearProxyTxQueue();
     dataIn_ = nullptr;
     configAwaitingStatus_ = false;
     configBatch_ = NetworkPduBatch{};
@@ -843,6 +888,25 @@ bool AputureLightRuntime::setupProxy() {
       static_cast<unsigned long>(millis() - subscribeStartedAt),
       subscribed ? "ok" : "failed");
   if (!subscribed) return false;
+  connectedPeerIsZhiyun_ = false;
+  {
+    const std::string peerAddr = client->getPeerAddress().toString();
+    const StoreData& meshData = studio::mesh::repository().data();
+    for (uint8_t i = 0; i < meshData.nodeCount; ++i) {
+      if (meshData.nodes[i].model == studio::DriverId::ZhiyunLight &&
+          meshData.nodes[i].bleAddress[0] != '\0' &&
+          std::strcmp(meshData.nodes[i].bleAddress, peerAddr.c_str()) == 0) {
+        connectedPeerIsZhiyun_ = true;
+        break;
+      }
+    }
+    if (!connectedPeerIsZhiyun_) {
+      const NodeRecord* linked = findNode(meshData, linkInstance_);
+      if (linked != nullptr && linked->model == studio::DriverId::ZhiyunLight) {
+        connectedPeerIsZhiyun_ = true;
+      }
+    }
+  }
   ++gatewayGeneration_;
   const StoreData& diagnosticMesh = studio::mesh::repository().data();
   for (uint8_t i = 0; i < diagnosticMesh.nodeCount; ++i) {
@@ -874,23 +938,27 @@ bool AputureLightRuntime::setupProxy() {
 }
 
 void AputureLightRuntime::enqueueNotification(const uint8_t* data, size_t length) {
-  if (data == nullptr || length == 0 || length > sizeof(notifications_[0].bytes)) return;
-  const uint8_t next = static_cast<uint8_t>((notifyHead_ + 1) % 8);
-  if (next == notifyTail_) return;
-  notifications_[notifyHead_].length = static_cast<uint8_t>(length);
-  std::memcpy(notifications_[notifyHead_].bytes, data, length);
-  notifyHead_ = next;
+  if (notifyQueue_ == nullptr || data == nullptr || length == 0 ||
+      length > sizeof(Notification::bytes)) {
+    return;
+  }
+  Notification notification;
+  notification.length = static_cast<uint8_t>(length);
+  std::memcpy(notification.bytes, data, length);
+  xQueueSend(static_cast<QueueHandle_t>(notifyQueue_), &notification, 0);
 }
 
 void AputureLightRuntime::loop() {
   const uint32_t now = millis();
   if (lastLoopMs_ == now) return;
   lastLoopMs_ = now;
-  while (notifyTail_ != notifyHead_) {
-    const Notification notification = notifications_[notifyTail_];
-    notifyTail_ = static_cast<uint8_t>((notifyTail_ + 1) % 8);
+  Notification notification;
+  while (notifyQueue_ != nullptr &&
+         xQueueReceive(static_cast<QueueHandle_t>(notifyQueue_), &notification,
+                       0) == pdTRUE) {
     processNotification(notification);
   }
+  pumpProxyTx(now);
   if (provisioningLink_ && provisioningDeadlineMs_ != 0 &&
       static_cast<int32_t>(now - provisioningDeadlineMs_) >= 0) {
     APUTURE_LIGHT_LOG.printf(
@@ -1188,8 +1256,8 @@ bool AputureLightRuntime::completeProvisioning() {
   Session* session = sessionFor(linkInstance_);
   if (session == nullptr || !provisioner_.complete()) return false;
   StoreData& meshData = studio::mesh::repository().data();
-  const StoreData previous = meshData;
-  StoreData* snapshot = new (std::nothrow) StoreData(previous);
+  // Heap-allocate rollback snapshot instead of copying ~1.8 KB onto loop().
+  StoreData* snapshot = new (std::nothrow) StoreData(meshData);
   if (snapshot == nullptr) return false;
   NodeRecord node; node.instanceId = session->instanceId; node.model = session->model;
   node.unicastAddress = meshData.network.nextUnicastAddress;
@@ -1224,7 +1292,7 @@ bool AputureLightRuntime::completeProvisioning() {
   meshData.network.nextUnicastAddress =
       static_cast<uint16_t>(node.unicastAddress + node.elementCount);
   if (!studio::mesh::repository().save()) {
-    meshData = previous;
+    meshData = *snapshot;
     delete snapshot;
     return false;
   }
@@ -1428,6 +1496,52 @@ uint16_t AputureLightRuntime::controlGroupFor(studio::InstanceId id) const {
   return memberControlGroupAddress(meshData, id);
 }
 
+bool AputureLightRuntime::enqueueProxyPdu(const uint8_t* proxy,
+                                          size_t proxyLength) {
+  if (dataIn_ == nullptr || !connected_ || proxy == nullptr ||
+      proxyLength == 0 || proxyLength > sizeof(OutboundProxyPdu::bytes)) {
+    return false;
+  }
+  const uint32_t now = millis();
+  if (proxyTxCount_ == 0 &&
+      (lastProxyTxMs_ == 0 ||
+       static_cast<uint32_t>(now - lastProxyTxMs_) >= kProxyTxIntervalMs)) {
+    const bool sent = dataIn_->writeValue(proxy, proxyLength, false);
+    if (sent) lastProxyTxMs_ = now == 0 ? 1u : now;
+    return sent;
+  }
+  if (proxyTxCount_ >= kProxyTxQueueDepth) return false;
+  OutboundProxyPdu& slot = proxyTxQueue_[proxyTxHead_];
+  slot.length = static_cast<uint8_t>(proxyLength);
+  std::memcpy(slot.bytes, proxy, proxyLength);
+  proxyTxHead_ = static_cast<uint8_t>((proxyTxHead_ + 1) % kProxyTxQueueDepth);
+  ++proxyTxCount_;
+  return true;
+}
+
+void AputureLightRuntime::pumpProxyTx(uint32_t now) {
+  if (proxyTxCount_ == 0 || !connected_ || provisioningLink_ ||
+      dataIn_ == nullptr) {
+    return;
+  }
+  if (lastProxyTxMs_ != 0 &&
+      static_cast<uint32_t>(now - lastProxyTxMs_) < kProxyTxIntervalMs) {
+    return;
+  }
+  const OutboundProxyPdu& slot = proxyTxQueue_[proxyTxTail_];
+  dataIn_->writeValue(slot.bytes, slot.length, false);
+  proxyTxTail_ = static_cast<uint8_t>((proxyTxTail_ + 1) % kProxyTxQueueDepth);
+  --proxyTxCount_;
+  lastProxyTxMs_ = now == 0 ? 1u : now;
+}
+
+void AputureLightRuntime::clearProxyTxQueue() {
+  proxyTxHead_ = 0;
+  proxyTxTail_ = 0;
+  proxyTxCount_ = 0;
+  lastProxyTxMs_ = 0;
+}
+
 bool AputureLightRuntime::sendAccessTo(uint16_t destination, const uint8_t* access,
                                  size_t length) {
   if (dataIn_ == nullptr || !connected_) return false;
@@ -1442,7 +1556,7 @@ bool AputureLightRuntime::sendAccessTo(uint16_t destination, const uint8_t* acce
       "aputure_light event=access_tx destination=0x%04x sequence=%lu bytes=",
       destination, static_cast<unsigned long>(sequence));
   for (size_t i = 0; i < length; ++i) APUTURE_LIGHT_LOG.printf("%02x", access[i]);
-  const bool sent = dataIn_->writeValue(proxy, proxyLength, false);
+  const bool sent = enqueueProxyPdu(proxy, proxyLength);
   APUTURE_LIGHT_LOG.printf(" result=%s\n", sent ? "ok" : "failed");
   return sent;
 }
@@ -1503,6 +1617,16 @@ studio::CommandStatus AputureLightRuntime::dispatch(const studio::DeviceCommand&
   }
   else return studio::CommandStatus::Unsupported;
   if (!valid) return studio::CommandStatus::InvalidArgument;
+  // Cancel any in-flight 100 ms followup for this instance before issuing a new
+  // command so stale look/power followups can never invert the newer intent.
+  session->followupLookPending = false;
+  session->followupPowerPending = false;
+  session->followupPowerAt = 0;
+  // Capture known-Off state before mutating powerOptimistic so look edits only
+  // queue corrective Power Off when Ble(e)p actually knows the fixture is Off.
+  const bool powerKnownOff =
+      (session->state.powerConfirmed || session->state.powerOptimistic) &&
+      !session->state.on;
   AccessPayload initialPayload = payload;
   if (compoundCct || compoundRgb) {
     if (!buildPowerAccess(true, initialPayload)) {
@@ -1515,12 +1639,10 @@ studio::CommandStatus AputureLightRuntime::dispatch(const studio::DeviceCommand&
   session->state.commandPending = false; session->state.lastCommandFailed = !sent;
   if (!sent) return studio::CommandStatus::Unavailable;
   session->state.optimistic = true;
-  session->state.powerOptimistic =
-      command.type == studio::CommandType::TurnOn ||
-      command.type == studio::CommandType::TurnOff;
   if (command.type == studio::CommandType::TurnOn ||
       command.type == studio::CommandType::TurnOff) {
     session->state.on = command.type == studio::CommandType::TurnOn;
+    session->state.powerOptimistic = true;
   } else if (command.type == studio::CommandType::SetLightCct) {
     session->state.mode = AputureLightState::Mode::Cct;
     session->state.kelvin = command.value0;
@@ -1536,7 +1658,7 @@ studio::CommandStatus AputureLightRuntime::dispatch(const studio::DeviceCommand&
       command.type == studio::CommandType::SetLightRgb || compoundCct ||
       compoundRgb;
   const bool preserveOff = lookCommand && !compoundCct && !compoundRgb &&
-                           !session->state.on;
+                           powerKnownOff;
   if (compoundCct || compoundRgb) {
     session->state.on = true;
     session->state.powerOptimistic = true;

@@ -39,9 +39,7 @@ bool HomeAssistantClient::activate(const studio::DeviceRecord& record) {
                  sizeof(session.entityId) - 1);
     session.state.present = true;
     session.state.available = true;
-    session.state.stateKnown = session.domain != studio::HomeAssistantDomain::Button &&
-                               session.domain != studio::HomeAssistantDomain::Scene &&
-                               session.domain != studio::HomeAssistantDomain::Script;
+    session.state.stateKnown = isStatefulDomain(session.domain);
     std::strcpy(session.state.stateText,
                 session.state.stateKnown ? "off" : "ready");
     ++sessionCount_;
@@ -63,6 +61,7 @@ studio::CommandStatus HomeAssistantClient::dispatch(
   if (session == nullptr || !commandSupported(session->domain, command.type)) {
     return studio::CommandStatus::Unsupported;
   }
+  if (session->state.commandPending) return studio::CommandStatus::Busy;
   session->state.lastCommand = studio::CommandStatus::Succeeded;
   if (command.type == studio::CommandType::TurnOn ||
       command.type == studio::CommandType::TurnOff) {
@@ -91,14 +90,19 @@ const EntityState* HomeAssistantClient::entityState(
 }
 void HomeAssistantClient::enqueueFrame(const uint8_t*, size_t) {}
 void HomeAssistantClient::markWebsocketDisconnected() {}
+bool HomeAssistantClient::acquireWifi() { return true; }
+void HomeAssistantClient::releaseWifi() {}
 bool HomeAssistantClient::connectRuntime() { return true; }
 void HomeAssistantClient::disconnectRuntime() {}
-void HomeAssistantClient::processMessage(const char*, size_t) {}
+void HomeAssistantClient::processMessage(const ParsedWsMessage&) {}
 void HomeAssistantClient::rebuildSubscription() {}
 void HomeAssistantClient::refreshInitialStates() {}
-void HomeAssistantClient::refreshSession(Session&) {}
+void HomeAssistantClient::startRestRefresh(Session&) {}
+void HomeAssistantClient::pollRestResult() {}
+void HomeAssistantClient::stopRestWorker() {}
 void HomeAssistantClient::applyState(Session&, const char*) {}
 void HomeAssistantClient::setFailure(studio::CommandStatus) {}
+void HomeAssistantClient::setAuthInvalid() {}
 
 }  // namespace home_assistant
 
@@ -109,16 +113,58 @@ void HomeAssistantClient::setFailure(studio::CommandStatus) {}
 #include <WebSocketsClient.h>
 #include <WiFi.h>
 #include <esp_netif.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
 
 #include "wifi_station_cache.h"
 
 namespace home_assistant {
+
+struct RestRequest {
+  studio::InstanceId instanceId = studio::kInvalidInstanceId;
+  uint32_t generation = 0;
+  char url[studio::kHomeAssistantUrlCapacity +
+           studio::kHomeAssistantEntityIdCapacity + 16] = "";
+  char auth[studio::kHomeAssistantTokenCapacity + 8] = "";
+};
+
+struct RestResult {
+  studio::InstanceId instanceId = studio::kInvalidInstanceId;
+  uint32_t generation = 0;
+  int httpStatus = 0;
+  bool valid = false;
+  bool notFound = false;
+  bool authError = false;
+  char state[20] = "";
+};
+
+struct RestWorkerContext {
+  SemaphoreHandle_t mutex = nullptr;
+  SemaphoreHandle_t wakeSem = nullptr;
+  bool shutdown = false;
+  bool taskRunning = false;
+  bool requestPending = false;
+  bool resultReady = false;
+  RestRequest request;
+  RestResult result;
+};
+
 namespace {
 
 HomeAssistantClient* activeClient = nullptr;
 WebSocketsClient* websocket = nullptr;
 
 uint32_t nowMs() { return millis(); }
+
+uint32_t scheduleDeadline(uint32_t now, uint32_t delayMs) {
+  const uint32_t target = now + delayMs;
+  return target == 0 ? 1u : target;
+}
+
+bool deadlineReached(uint32_t now, uint32_t deadline) {
+  return deadline == 0 || static_cast<int32_t>(now - deadline) >= 0;
+}
 
 void markStateUnknown(EntityState& state) {
   state.present = true;
@@ -157,6 +203,85 @@ bool wifiShutdownPending = false;
 uint32_t wifiShutdownStartedMs = 0;
 constexpr uint32_t kWifiShutdownSettleMs = 250;
 constexpr uint32_t kWifiShutdownTimeoutMs = 2000;
+constexpr uint32_t kRestWorkerIdleExitMs = 3000;
+constexpr uint32_t kRestWorkerStackBytes = 4096;
+
+void destroyRestWorker(RestWorkerContext* ctx) {
+  if (ctx == nullptr) return;
+  if (ctx->wakeSem != nullptr) vSemaphoreDelete(ctx->wakeSem);
+  if (ctx->mutex != nullptr) vSemaphoreDelete(ctx->mutex);
+  delete ctx;
+}
+
+void restWorkerTask(void* arg) {
+  auto* ctx = static_cast<RestWorkerContext*>(arg);
+  while (true) {
+    xSemaphoreTake(ctx->wakeSem, pdMS_TO_TICKS(kRestWorkerIdleExitMs));
+    xSemaphoreTake(ctx->mutex, portMAX_DELAY);
+    if (ctx->shutdown) {
+      ctx->taskRunning = false;
+      xSemaphoreGive(ctx->mutex);
+      destroyRestWorker(ctx);
+      vTaskDelete(nullptr);
+      return;
+    }
+    if (!ctx->requestPending) {
+      // Return the worker stack to the heap once idle.
+      ctx->taskRunning = false;
+      xSemaphoreGive(ctx->mutex);
+      vTaskDelete(nullptr);
+      return;
+    }
+    xSemaphoreGive(ctx->mutex);
+
+    // ctx->request is immutable while requestPending is true.
+    RestResult result;
+    result.instanceId = ctx->request.instanceId;
+    result.generation = ctx->request.generation;
+    HTTPClient http;
+    http.setConnectTimeout(1500);
+    http.setTimeout(1500);
+    if (http.begin(ctx->request.url)) {
+      http.addHeader("Authorization", ctx->request.auth);
+      result.httpStatus = http.GET();
+      if (result.httpStatus == 200) {
+        // Filter only the top-level "state" string so bulky RGB light
+        // attributes never bloat the JSON document.
+        JsonDocument filter;
+        filter["state"] = true;
+        JsonDocument doc;
+        const DeserializationError error = deserializeJson(
+            doc, http.getStream(), DeserializationOption::Filter(filter));
+        const char* state = error == DeserializationError::Ok
+                                ? doc["state"].as<const char*>()
+                                : nullptr;
+        if (state != nullptr) {
+          result.valid = true;
+          std::strncpy(result.state, state, sizeof(result.state) - 1);
+          result.state[sizeof(result.state) - 1] = '\0';
+        }
+      } else if (result.httpStatus == 404) {
+        result.notFound = true;
+      } else if (result.httpStatus == 401 || result.httpStatus == 403) {
+        result.authError = true;
+      }
+      http.end();
+    }
+
+    xSemaphoreTake(ctx->mutex, portMAX_DELAY);
+    if (ctx->shutdown) {
+      ctx->taskRunning = false;
+      xSemaphoreGive(ctx->mutex);
+      destroyRestWorker(ctx);
+      vTaskDelete(nullptr);
+      return;
+    }
+    ctx->result = result;
+    ctx->requestPending = false;
+    ctx->resultReady = true;
+    xSemaphoreGive(ctx->mutex);
+  }
+}
 
 void websocketEvent(WStype_t type, uint8_t* payload, size_t length) {
   if (activeClient == nullptr) return;
@@ -215,6 +340,11 @@ bool HomeAssistantClient::activate(const studio::DeviceRecord& record) {
     session.state = {};
     ++sessionCount_;
     subscriptionDirty_ = true;
+    if (authInvalid_) {
+      // Allow re-attempting auth when a new activation occurs after credential
+      // updates or reactivation.
+      authInvalid_ = false;
+    }
     if (!wifiStarted_ && !connectRuntime()) {
       *sessionFor(record.instanceId) = Session{};
       --sessionCount_;
@@ -228,10 +358,43 @@ bool HomeAssistantClient::activate(const studio::DeviceRecord& record) {
 void HomeAssistantClient::deactivate(studio::InstanceId instanceId) {
   Session* session = sessionFor(instanceId);
   if (session == nullptr) return;
+  if (restInFlight_ && restInFlightInstance_ == instanceId) {
+    ++restGeneration_;
+    restInFlight_ = false;
+    restInFlightInstance_ = studio::kInvalidInstanceId;
+    restConfirmingCommand_ = false;
+  }
   *session = Session{};
   --sessionCount_;
   subscriptionDirty_ = true;
   if (sessionCount_ == 0) disconnectRuntime();
+}
+
+bool HomeAssistantClient::acquireWifi() {
+  // A shutdown that has not reached WIFI_OFF yet simply becomes a rejoin; the
+  // driver is still initialized, so no un-init/re-init cycle is paid.
+  wifiShutdownPending = false;
+  WiFi.persistent(false);
+  WiFi.setAutoReconnect(false);
+  WiFi.mode(WIFI_STA);
+  // Keep the retained HA socket responsive while allowing the station radio
+  // to enter modem sleep between access-point beacons.
+  WiFi.setSleep(true);
+  fastJoinAttempt_ =
+      wifi_station_cache::begin(config_.wifiSsid, config_.wifiPassword);
+  return true;
+}
+
+void HomeAssistantClient::releaseWifi() {
+  // Stop DHCP, drop the association, and let pumpShutdown() turn the radio
+  // off after a settle interval. Deinitializing immediately raced the tcpip
+  // task ("wifi:timeout when WiFi un-init"), leaked heap, and left the
+  // driver half-stopped.
+  esp_netif_t* station = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+  if (station != nullptr) esp_netif_dhcpc_stop(station);
+  WiFi.disconnect(false, false);
+  wifiShutdownPending = true;
+  wifiShutdownStartedMs = nowMs();
 }
 
 bool HomeAssistantClient::connectRuntime() {
@@ -242,66 +405,70 @@ bool HomeAssistantClient::connectRuntime() {
     HA_LOG.println("ha event=config_unavailable");
     return false;
   }
-  // A shutdown that has not reached WIFI_OFF yet simply becomes a rejoin; the
-  // driver is still initialized, so no un-init/re-init cycle is paid.
-  wifiShutdownPending = false;
-  WiFi.mode(WIFI_STA);
-  // Keep the retained HA socket responsive while allowing the station radio
-  // to enter modem sleep between access-point beacons.
-  WiFi.setSleep(true);
-  fastJoinAttempt_ =
-      wifi_station_cache::begin(config_.wifiSsid, config_.wifiPassword);
+  if (!acquireWifi()) return false;
   HA_LOG.printf("ha event=wifi_begin free_heap=%lu max_alloc=%lu fast=%u\n",
                 static_cast<unsigned long>(ESP.getFreeHeap()),
                 static_cast<unsigned long>(ESP.getMaxAllocHeap()),
                 fastJoinAttempt_ ? 1u : 0u);
   wifiAssociated_ = false;
   wifiStarted_ = true;
+  authInvalid_ = false;
   wifiStartedAtMs_ = nowMs();
   wifiDisconnectedAt_ = nowMs();
   retryAt_ = 0;
   return true;
 }
 
+void HomeAssistantClient::stopRestWorker() {
+  ++restGeneration_;
+  restInFlight_ = false;
+  restInFlightInstance_ = studio::kInvalidInstanceId;
+  restConfirmingCommand_ = false;
+  if (restWorker_ == nullptr) return;
+  RestWorkerContext* ctx = restWorker_;
+  restWorker_ = nullptr;
+  xSemaphoreTake(ctx->mutex, portMAX_DELAY);
+  ctx->shutdown = true;
+  const bool running = ctx->taskRunning;
+  xSemaphoreGive(ctx->mutex);
+  xSemaphoreGive(ctx->wakeSem);
+  if (!running) {
+    destroyRestWorker(ctx);
+  }
+}
+
 void HomeAssistantClient::disconnectRuntime() {
+  stopRestWorker();
   activeClient = nullptr;
   if (websocket != nullptr) {
     websocket->disconnect();
     delete websocket;
     websocket = nullptr;
   }
-  // Stop DHCP, drop the association, and let pumpShutdown() turn the radio
-  // off after a settle interval. Deinitializing immediately raced the tcpip
-  // task ("wifi:timeout when WiFi un-init"), leaked heap, and left the
-  // driver half-stopped.
-  esp_netif_t* station = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-  if (station != nullptr) esp_netif_dhcpc_stop(station);
-  WiFi.disconnect(false, false);
-  wifiShutdownPending = true;
-  wifiShutdownStartedMs = nowMs();
+  releaseWifi();
   fastJoinAttempt_ = wifiAssociated_ = false;
   wifiStarted_ = websocketStarted_ = authenticated_ = subscribed_ = false;
   wifiDisconnectedAt_ = 0;
   subscriptionId_ = 0;
-  frameHead_ = frameTail_ = frameCount_ = 0;
-  frameFault_ = false;
+  messageHead_ = messageTail_ = 0;
+  messageCount_.store(0, std::memory_order_relaxed);
   websocketDisconnected_ = false;
 }
 
 void HomeAssistantClient::enqueueFrame(const uint8_t* payload, size_t length) {
-  if (payload == nullptr || length > kFrameCapacity) {
-    frameFault_ = true;
+  if (payload == nullptr || length == 0) return;
+  ParsedWsMessage parsed;
+  if (!parseWsMessage(reinterpret_cast<const char*>(payload), length, parsed)) {
+    ++droppedFrames_;
     return;
   }
-  if (frameCount_ >= 2) {
-    frameFault_ = true;
+  if (messageCount_.load(std::memory_order_acquire) >= kMessageQueueCapacity) {
+    ++droppedFrames_;
     return;
   }
-  std::memcpy(frames_[frameHead_], payload, length);
-  frames_[frameHead_][length] = '\0';
-  frameLengths_[frameHead_] = length;
-  frameHead_ = static_cast<uint8_t>((frameHead_ + 1) % 2);
-  ++frameCount_;
+  messages_[messageHead_] = parsed;
+  messageHead_ = static_cast<uint8_t>((messageHead_ + 1) % kMessageQueueCapacity);
+  messageCount_.fetch_add(1, std::memory_order_release);
 }
 
 void HomeAssistantClient::markWebsocketDisconnected() {
@@ -320,10 +487,28 @@ void HomeAssistantClient::setFailure(studio::CommandStatus status) {
   }
 }
 
+void HomeAssistantClient::setAuthInvalid() {
+  authInvalid_ = true;
+  for (auto& session : sessions_) {
+    if (session.instanceId == studio::kInvalidInstanceId) continue;
+    session.state.authFailed = true;
+    session.state.lastCommand = studio::CommandStatus::Unavailable;
+    session.state.commandAttempted = true;
+    session.state.stateKnown = false;
+    session.state.commandPending = false;
+    session.refreshNeeded = false;
+    session.refreshAfterMs = 0;
+    std::strcpy(session.state.stateText, "auth_invalid");
+  }
+  disconnectRuntime();
+  retryAt_ = 0;
+}
+
 void HomeAssistantClient::applyState(Session& session, const char* state) {
   session.refreshNeeded = false;
   session.refreshAfterMs = 0;
   session.state.present = state != nullptr;
+  session.state.authFailed = false;
   if (state == nullptr) {
     session.state.available = false;
     session.state.stateKnown = false;
@@ -334,9 +519,8 @@ void HomeAssistantClient::applyState(Session& session, const char* state) {
                             std::strcmp(state, "unknown") != 0;
   std::strncpy(session.state.stateText, state,
                sizeof(session.state.stateText) - 1);
-  const bool stateful = session.domain == studio::HomeAssistantDomain::Light ||
-                        session.domain == studio::HomeAssistantDomain::Switch ||
-                        session.domain == studio::HomeAssistantDomain::InputBoolean;
+  session.state.stateText[sizeof(session.state.stateText) - 1] = '\0';
+  const bool stateful = isStatefulDomain(session.domain);
   session.state.stateKnown = stateful && session.state.available;
   session.state.on = std::strcmp(state, "on") == 0;
   if (session.state.commandPending && session.state.stateKnown &&
@@ -346,102 +530,109 @@ void HomeAssistantClient::applyState(Session& session, const char* state) {
   }
 }
 
-void HomeAssistantClient::processMessage(const char* payload, size_t length) {
-  JsonDocument doc;
-  if (deserializeJson(doc, payload, length) != DeserializationError::Ok) {
-    setFailure(studio::CommandStatus::InvalidArgument);
-    return;
-  }
-  const char* type = doc["type"] | "";
-  if (std::strcmp(type, "auth_required") == 0) {
-    HA_LOG.println("ha event=ws_auth_required");
-    char auth[384];
-    if (buildAuth(auth, sizeof(auth), config_.token) && websocket != nullptr) {
-      websocket->sendTXT(auth);
+void HomeAssistantClient::processMessage(const ParsedWsMessage& message) {
+  switch (message.type) {
+    case WsMessageType::AuthRequired: {
+      HA_LOG.println("ha event=ws_auth_required");
+      char auth[384];
+      if (buildAuth(auth, sizeof(auth), config_.token) && websocket != nullptr) {
+        websocket->sendTXT(auth);
+      }
+      return;
     }
-    return;
-  }
-  if (std::strcmp(type, "auth_invalid") == 0) {
-    HA_LOG.println("ha event=ws_auth_invalid");
-    setFailure(studio::CommandStatus::Unavailable);
-    disconnectRuntime();
-    retryAt_ = nowMs() + 30000;
-    return;
-  }
-  if (std::strcmp(type, "auth_ok") == 0) {
-    HA_LOG.printf("ha event=ws_auth_ok free_heap=%lu max_alloc=%lu\n",
-                  static_cast<unsigned long>(ESP.getFreeHeap()),
-                  static_cast<unsigned long>(ESP.getMaxAllocHeap()));
-    authenticated_ = true;
-    failures_ = 0;
-    refreshInitialStates();
-    subscriptionDirty_ = true;
-    return;
-  }
-  if (std::strcmp(type, "result") == 0) {
-    const uint32_t id = doc["id"] | 0;
-    const bool success = doc["success"] | false;
-    if (id == subscriptionId_) {
-      subscribed_ = success;
-      HA_LOG.printf("ha event=subscription_result success=%u\n",
-                    success ? 1u : 0u);
-      if (success) {
-        // A subscribed WebSocket is sufficient to route service calls. Initial
-        // REST reads are best-effort state confirmation and may be deferred
-        // under mixed BLE/Wi-Fi memory pressure; keep that state honest as
-        // unknown without holding sequence preparation in Connecting.
-        for (auto& session : sessions_) {
-          if (session.instanceId != studio::kInvalidInstanceId &&
-              !session.state.present) {
-            markStateUnknown(session.state);
-          }
+    case WsMessageType::AuthInvalid: {
+      HA_LOG.println("ha event=ws_auth_invalid");
+      setAuthInvalid();
+      return;
+    }
+    case WsMessageType::AuthOk: {
+      HA_LOG.printf("ha event=ws_auth_ok free_heap=%lu max_alloc=%lu\n",
+                    static_cast<unsigned long>(ESP.getFreeHeap()),
+                    static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+      authenticated_ = true;
+      authInvalid_ = false;
+      failures_ = 0;
+      for (auto& session : sessions_) {
+        if (session.instanceId != studio::kInvalidInstanceId) {
+          session.state.authFailed = false;
         }
-        HA_LOG.println("ha event=protocol_ready state=unknown");
+      }
+      refreshInitialStates();
+      subscriptionDirty_ = true;
+      return;
+    }
+    case WsMessageType::Result: {
+      const uint32_t id = message.id;
+      const bool success = message.success;
+      if (id == subscriptionId_) {
+        subscribed_ = success;
+        HA_LOG.printf("ha event=subscription_result success=%u\n",
+                      success ? 1u : 0u);
+        if (success) {
+          // A subscribed WebSocket is sufficient to route service calls. Initial
+          // REST reads are best-effort state confirmation and may be deferred
+          // under mixed BLE/Wi-Fi memory pressure; keep that state honest as
+          // unknown without holding sequence preparation in Connecting.
+          for (auto& session : sessions_) {
+            if (session.instanceId != studio::kInvalidInstanceId &&
+                !session.state.present) {
+              markStateUnknown(session.state);
+            }
+          }
+          HA_LOG.println("ha event=protocol_ready state=unknown");
+        }
+        return;
+      }
+      for (auto& session : sessions_) {
+        if (session.pendingMessageId != id) continue;
+        session.pendingMessageId = 0;
+        if (!success) {
+          session.state.commandPending = false;
+          session.state.lastCommand = studio::CommandStatus::Unavailable;
+          HA_LOG.printf("ha event=service_result id=%lu success=0\n",
+                        static_cast<unsigned long>(id));
+        } else {
+          // API acceptance completes delivery. Skip the 1 s REST reconciliation
+          // for stateless domains (button/scene/script) and idempotent no-change
+          // commands or states already confirmed by a WS state_changed event.
+          session.state.commandPending = false;
+          session.state.lastCommand = studio::CommandStatus::Succeeded;
+          const bool alreadyConfirmed =
+              session.state.stateKnown && session.state.on == session.expectedOn;
+          if (isStatefulDomain(session.domain) && !session.commandIdempotent &&
+              !alreadyConfirmed) {
+            session.refreshNeeded = true;
+            session.refreshAfterMs = scheduleDeadline(nowMs(), 1000);
+          } else {
+            session.refreshNeeded = false;
+            session.refreshAfterMs = 0;
+          }
+          HA_LOG.printf("ha event=service_result id=%lu success=1\n",
+                        static_cast<unsigned long>(id));
+        }
+        return;
       }
       return;
     }
-    for (auto& session : sessions_) {
-      if (session.pendingMessageId != id) continue;
-      session.pendingMessageId = 0;
-      if (!success) {
-        session.state.commandPending = false;
-        session.state.lastCommand = studio::CommandStatus::Unavailable;
-        HA_LOG.printf("ha event=service_result id=%lu success=0\n",
-                      static_cast<unsigned long>(id));
-      } else {
-        // Idempotent service calls may not produce a state-change event. API
-        // acceptance completes delivery, but does not change the separately
-        // confirmed entity state shown by the UI.
-        session.state.commandPending = false;
-        session.state.lastCommand = studio::CommandStatus::Succeeded;
-        session.refreshNeeded = true;
-        session.refreshAfterMs = nowMs() + 1000;
-        HA_LOG.printf("ha event=service_result id=%lu success=1\n",
-                      static_cast<unsigned long>(id));
+    case WsMessageType::Event: {
+      if (message.entityId[0] == '\0') return;
+      for (auto& session : sessions_) {
+        if (session.instanceId == studio::kInvalidInstanceId) continue;
+        if (std::strcmp(session.entityId, message.entityId) == 0) {
+          if (message.hasState) {
+            applyState(session, message.state);
+          } else {
+            markStateUnknown(session.state);
+            session.refreshNeeded = true;
+            session.refreshAfterMs = 0;
+          }
+          return;
+        }
       }
       return;
     }
-  }
-  if (std::strcmp(type, "event") != 0) return;
-  JsonObject trigger = doc["event"]["variables"]["trigger"].as<JsonObject>();
-  const char* entityId = trigger["entity_id"] | "";
-  if (entityId[0] == '\0') {
-    entityId = doc["event"]["data"]["entity_id"] | "";
-  }
-  const char* state = trigger["to_state"]["state"] | nullptr;
-  if (state == nullptr) {
-    state = doc["event"]["data"]["new_state"]["state"] | nullptr;
-  }
-  for (auto& session : sessions_) {
-    if (std::strcmp(session.entityId, entityId) == 0) {
-      if (state != nullptr) {
-        applyState(session, state);
-      } else {
-        markStateUnknown(session.state);
-        session.refreshNeeded = true;
-      }
+    case WsMessageType::Unknown:
       return;
-    }
   }
 }
 
@@ -454,89 +645,143 @@ void HomeAssistantClient::refreshInitialStates() {
   }
 }
 
-void HomeAssistantClient::refreshSession(Session& session) {
-  // A plain-HTTP GET needs one TCP socket, a 1.4 KB WiFiClient RX buffer,
-  // and a few hundred bytes of HTTPClient state. With Canon + Tascam + Wi-Fi
-  // live the panel sits near 30 KB free / 9-10 KB largest block, so the old
-  // 20 KB / 12 KB gate deferred the read indefinitely.
-  constexpr uint32_t kMinimumRestFreeHeap = 16U * 1024U;
+void HomeAssistantClient::startRestRefresh(Session& session) {
+  if (restInFlight_) return;
+  constexpr uint32_t kMinimumRestFreeHeap = 18U * 1024U;
   constexpr uint32_t kMinimumRestLargestBlock = 6U * 1024U;
   const uint32_t freeHeap = ESP.getFreeHeap();
   const uint32_t largestBlock = ESP.getMaxAllocHeap();
   if (freeHeap < kMinimumRestFreeHeap ||
       largestBlock < kMinimumRestLargestBlock) {
     session.refreshNeeded = true;
-    session.refreshAfterMs = nowMs() + 5000;
+    session.refreshAfterMs = scheduleDeadline(nowMs(), 5000);
     HA_LOG.printf("ha event=rest_deferred free_heap=%lu max_alloc=%lu\n",
                   static_cast<unsigned long>(freeHeap),
                   static_cast<unsigned long>(largestBlock));
     return;
   }
-  const bool confirmingCommand = session.state.commandPending;
-  session.refreshNeeded = false;
-  session.refreshAfterMs = 0;
-  bool retry = false;
-  int status = 0;
-  HTTPClient http;
-  char url[studio::kHomeAssistantUrlCapacity +
-           studio::kHomeAssistantEntityIdCapacity + 16] = "";
+
+  if (restWorker_ == nullptr) {
+    auto* ctx = new (std::nothrow) RestWorkerContext;
+    if (ctx == nullptr) {
+      session.refreshNeeded = true;
+      session.refreshAfterMs = scheduleDeadline(nowMs(), 5000);
+      return;
+    }
+    ctx->mutex = xSemaphoreCreateMutex();
+    ctx->wakeSem = xSemaphoreCreateBinary();
+    if (ctx->mutex == nullptr || ctx->wakeSem == nullptr) {
+      destroyRestWorker(ctx);
+      session.refreshNeeded = true;
+      session.refreshAfterMs = scheduleDeadline(nowMs(), 5000);
+      return;
+    }
+    restWorker_ = ctx;
+  }
+
+  RestRequest req;
+  req.instanceId = session.instanceId;
+  req.generation = restGeneration_;
   const size_t baseLength = std::strlen(config_.baseUrl);
   const bool trailingSlash =
       baseLength > 0 && config_.baseUrl[baseLength - 1] == '/';
-  std::snprintf(url, sizeof(url), "%s%sapi/states/%s", config_.baseUrl,
+  std::snprintf(req.url, sizeof(req.url), "%s%sapi/states/%s", config_.baseUrl,
                 trailingSlash ? "" : "/", session.entityId);
-  http.setConnectTimeout(1500);
-  http.setTimeout(1500);
-  if (!http.begin(url)) {
-    markStateUnknown(session.state);
-    retry = true;
-    if (confirmingCommand) {
-      session.state.commandPending = false;
-      session.state.lastCommand = studio::CommandStatus::Unavailable;
-    }
-  } else {
-    char auth[studio::kHomeAssistantTokenCapacity + 8] = "Bearer ";
-    std::strncat(auth, config_.token, sizeof(auth) - std::strlen(auth) - 1);
-    http.addHeader("Authorization", auth);
-    status = http.GET();
-    if (status == 200) {
-      JsonDocument doc;
-      const DeserializationError error = deserializeJson(doc, http.getStream());
-      const char* state = error == DeserializationError::Ok
-          ? doc["state"].as<const char*>() : nullptr;
-      if (state != nullptr) {
-        applyState(session, state);
-        session.refreshFailures = 0;
-        HA_LOG.printf("ha event=rest_state entity=%s state=%s free_heap=%lu max_alloc=%lu\n",
-                      session.entityId, state,
-                      static_cast<unsigned long>(ESP.getFreeHeap()),
-                      static_cast<unsigned long>(ESP.getMaxAllocHeap()));
-      } else {
-        markStateUnknown(session.state);
-        retry = true;
-      }
-    } else if (status == 404) {
-      applyState(session, nullptr);
-      session.refreshFailures = 0;
-    } else {
-      markStateUnknown(session.state);
-      retry = true;
-    }
-    http.end();
+  std::snprintf(req.auth, sizeof(req.auth), "Bearer %s", config_.token);
+
+  xSemaphoreTake(restWorker_->mutex, portMAX_DELAY);
+  if (restWorker_->requestPending || restWorker_->resultReady) {
+    xSemaphoreGive(restWorker_->mutex);
+    return;
   }
-  if (confirmingCommand && session.state.commandPending) {
-    session.state.commandPending = false;
-    session.state.lastCommand = studio::CommandStatus::Unavailable;
+  restWorker_->request = req;
+  restWorker_->requestPending = true;
+  bool spawnNeeded = !restWorker_->taskRunning;
+  if (spawnNeeded) {
+    restWorker_->taskRunning = true;
+  }
+  xSemaphoreGive(restWorker_->mutex);
+
+  if (spawnNeeded) {
+    const BaseType_t created = xTaskCreate(
+        restWorkerTask, "ha_rest", kRestWorkerStackBytes, restWorker_, 1, nullptr);
+    if (created != pdPASS) {
+      xSemaphoreTake(restWorker_->mutex, portMAX_DELAY);
+      restWorker_->taskRunning = false;
+      restWorker_->requestPending = false;
+      xSemaphoreGive(restWorker_->mutex);
+      session.refreshNeeded = true;
+      session.refreshAfterMs = scheduleDeadline(nowMs(), 5000);
+      HA_LOG.println("ha event=rest_task_oom");
+      return;
+    }
+  }
+
+  restConfirmingCommand_ = session.state.commandPending;
+  session.refreshNeeded = false;
+  session.refreshAfterMs = 0;
+  restInFlight_ = true;
+  restInFlightInstance_ = session.instanceId;
+  xSemaphoreGive(restWorker_->wakeSem);
+}
+
+void HomeAssistantClient::pollRestResult() {
+  if (restWorker_ == nullptr) return;
+  RestResult result;
+  bool ready = false;
+  xSemaphoreTake(restWorker_->mutex, portMAX_DELAY);
+  if (restWorker_->resultReady) {
+    result = restWorker_->result;
+    restWorker_->resultReady = false;
+    ready = true;
+  }
+  xSemaphoreGive(restWorker_->mutex);
+  if (!ready) return;
+
+  const bool confirmingCommand = restConfirmingCommand_;
+  restInFlight_ = false;
+  restInFlightInstance_ = studio::kInvalidInstanceId;
+  restConfirmingCommand_ = false;
+
+  if (result.generation != restGeneration_) return;
+  if (result.authError) {
+    HA_LOG.printf("ha event=rest_auth_invalid status=%d\n", result.httpStatus);
+    setAuthInvalid();
+    return;
+  }
+
+  Session* session = sessionFor(result.instanceId);
+  if (session == nullptr) return;
+
+  bool retry = false;
+  if (result.valid) {
+    applyState(*session, result.state);
+    session->refreshFailures = 0;
+    HA_LOG.printf("ha event=rest_state entity=%s state=%s free_heap=%lu max_alloc=%lu\n",
+                  session->entityId, result.state,
+                  static_cast<unsigned long>(ESP.getFreeHeap()),
+                  static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+  } else if (result.notFound) {
+    applyState(*session, nullptr);
+    session->refreshFailures = 0;
+  } else {
+    markStateUnknown(session->state);
+    retry = true;
+  }
+
+  if (confirmingCommand && session->state.commandPending) {
+    session->state.commandPending = false;
+    session->state.lastCommand = studio::CommandStatus::Unavailable;
   }
   if (retry) {
-    session.refreshNeeded = true;
-    if (session.refreshFailures < 4) ++session.refreshFailures;
-    const uint32_t delay = session.refreshFailures >= 4
-                               ? 30000
-                               : 1000u << session.refreshFailures;
-    session.refreshAfterMs = nowMs() + delay;
+    session->refreshNeeded = true;
+    if (session->refreshFailures < 4) ++session->refreshFailures;
+    const uint32_t delay = session->refreshFailures >= 4
+                               ? 30000u
+                               : 1000u << session->refreshFailures;
+    session->refreshAfterMs = scheduleDeadline(nowMs(), delay);
     HA_LOG.printf("ha event=rest_retry status=%d free_heap=%lu max_alloc=%lu\n",
-                  status, static_cast<unsigned long>(ESP.getFreeHeap()),
+                  result.httpStatus, static_cast<unsigned long>(ESP.getFreeHeap()),
                   static_cast<unsigned long>(ESP.getMaxAllocHeap()));
   }
 }
@@ -575,8 +820,9 @@ void HomeAssistantClient::rebuildSubscription() {
 void HomeAssistantClient::loop() {
   const uint32_t now = nowMs();
   if (sessionCount_ == 0) return;
+  if (authInvalid_) return;
   if (!wifiStarted_) {
-    if (retryAt_ == 0 || now >= retryAt_) connectRuntime();
+    if (deadlineReached(now, retryAt_)) connectRuntime();
     return;
   }
   if (WiFi.status() != WL_CONNECTED) {
@@ -592,7 +838,7 @@ void HomeAssistantClient::loop() {
       disconnectRuntime();
       ++failures_;
       const uint32_t delay = 1000u << (failures_ > 4 ? 4 : failures_);
-      retryAt_ = now + delay;
+      retryAt_ = scheduleDeadline(now, delay);
     }
     return;
   }
@@ -605,7 +851,7 @@ void HomeAssistantClient::loop() {
                   static_cast<unsigned long>(now - wifiStartedAtMs_));
   }
   if (!websocketStarted_) {
-    if (retryAt_ != 0 && static_cast<int32_t>(now - retryAt_) < 0) return;
+    if (!deadlineReached(now, retryAt_)) return;
     char host[80];
     uint16_t port = 8123;
     if (!parseEndpoint(config_.baseUrl, host, sizeof(host), port)) {
@@ -616,7 +862,7 @@ void HomeAssistantClient::loop() {
       websocket = new (std::nothrow) WebSocketsClient;
       if (websocket == nullptr) {
         setFailure(studio::CommandStatus::Unavailable);
-        retryAt_ = now + 2000;
+        retryAt_ = scheduleDeadline(now, 2000);
         return;
       }
     }
@@ -634,41 +880,43 @@ void HomeAssistantClient::loop() {
     websocketDisconnected_ = false;
     websocketStarted_ = authenticated_ = subscribed_ = false;
     subscriptionId_ = 0;
-    retryAt_ = now + 1000;
+    retryAt_ = scheduleDeadline(now, 1000);
     HA_LOG.printf("ha event=ws_disconnected free_heap=%lu max_alloc=%lu\n",
                   static_cast<unsigned long>(ESP.getFreeHeap()),
                   static_cast<unsigned long>(ESP.getMaxAllocHeap()));
     return;
   }
-  if (frameFault_) {
-    frameFault_ = false;
-    HA_LOG.println("ha event=frame_fault");
-    setFailure(studio::CommandStatus::InvalidArgument);
+  if (droppedFrames_ > 0) {
+    HA_LOG.printf("ha event=ws_frames_skipped count=%lu\n",
+                  static_cast<unsigned long>(droppedFrames_));
+    droppedFrames_ = 0;
   }
-  while (frameCount_ > 0) {
+  while (messageCount_.load(std::memory_order_acquire) > 0) {
     // Consume the slot before handling it: an `auth_invalid` handler tears the
-    // runtime down and zeroes frameCount_, and decrementing afterwards wrapped
-    // the counter to 255 and replayed the same stale frame forever.
-    const uint8_t index = frameTail_;
-    frameTail_ = static_cast<uint8_t>((frameTail_ + 1) % 2);
-    --frameCount_;
-    processMessage(frames_[index], frameLengths_[index]);
+    // runtime down and zeroes messageCount_.
+    const ParsedWsMessage message = messages_[messageTail_];
+    messageTail_ = static_cast<uint8_t>((messageTail_ + 1) % kMessageQueueCapacity);
+    messageCount_.fetch_sub(1, std::memory_order_release);
+    processMessage(message);
     if (!websocketStarted_) return;
   }
+  pollRestResult();
+  if (authInvalid_ || !websocketStarted_) return;
   if (subscriptionDirty_) rebuildSubscription();
   for (auto& session : sessions_) {
     if (session.state.commandPending && now - session.pendingSince >= 5000) {
       session.refreshNeeded = true;
     }
   }
-  for (auto& session : sessions_) {
-    if (authenticated_ &&
-        session.instanceId != studio::kInvalidInstanceId &&
-        session.refreshNeeded &&
-        (session.refreshAfterMs == 0 ||
-         static_cast<int32_t>(now - session.refreshAfterMs) >= 0)) {
-      refreshSession(session);
-      break;
+  if (!restInFlight_) {
+    for (auto& session : sessions_) {
+      if (authenticated_ &&
+          session.instanceId != studio::kInvalidInstanceId &&
+          session.refreshNeeded &&
+          deadlineReached(now, session.refreshAfterMs)) {
+        startRestRefresh(session);
+        break;
+      }
     }
   }
 }
@@ -676,12 +924,15 @@ void HomeAssistantClient::loop() {
 studio::CommandStatus HomeAssistantClient::dispatch(
     const studio::DeviceCommand& command) {
   Session* session = sessionFor(command.instanceId);
-  if (session == nullptr || !authenticated_ || !subscribed_ ||
+  if (session == nullptr || authInvalid_ || !authenticated_ || !subscribed_ ||
       !session->state.present || !session->state.available) {
     return studio::CommandStatus::Unavailable;
   }
   if (!commandSupported(session->domain, command.type)) {
     return studio::CommandStatus::Unsupported;
+  }
+  if (session->state.commandPending) {
+    return studio::CommandStatus::Busy;
   }
   char payload[320];
   const uint32_t id = nextMessageId_++;
@@ -690,12 +941,16 @@ studio::CommandStatus HomeAssistantClient::dispatch(
       websocket == nullptr || !websocket->sendTXT(payload)) {
     return studio::CommandStatus::QueueFull;
   }
+  const bool expectedOn = command.type == studio::CommandType::TurnOn;
   session->pendingMessageId = id;
   session->state.commandPending = true;
   session->state.commandAttempted = true;
   session->state.lastCommand = studio::CommandStatus::Queued;
   session->pendingSince = nowMs();
-  session->expectedOn = command.type == studio::CommandType::TurnOn;
+  session->expectedOn = expectedOn;
+  session->commandIdempotent =
+      isStatefulDomain(session->domain) && session->state.stateKnown &&
+      session->state.on == expectedOn;
   return studio::CommandStatus::Succeeded;
 }
 
@@ -704,6 +959,14 @@ studio::DeviceRuntimeState HomeAssistantClient::runtimeState(
   studio::DeviceRuntimeState state;
   const Session* session = sessionFor(instanceId);
   if (session == nullptr) return state;
+  if (authInvalid_ || session->state.authFailed) {
+    state.link = studio::LinkState::Disconnected;
+    state.protocolReady = false;
+    state.quality = studio::StateQuality::Unknown;
+    state.commandFailed = true;
+    state.pairingRejected = true;
+    return state;
+  }
   if (WiFi.status() != WL_CONNECTED) {
     state.link = wifiStarted_ ? studio::LinkState::Connecting
                               : studio::LinkState::Disconnected;
