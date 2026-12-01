@@ -6,6 +6,7 @@ namespace studio {
 
 using SceneId = uint32_t;
 constexpr SceneId kInvalidSceneId = 0;
+using SceneStepMask = uint32_t;
 
 enum class SceneStepType : uint8_t {
   Action,
@@ -90,6 +91,18 @@ inline bool makeGeneratedStopStep(const SceneStep& start, SceneStep& stop) {
     case CommandType::SetLightRgbAndOn:
       inverse = CommandType::TurnOff;
       break;
+    case CommandType::CameraPowerOn:
+      inverse = CommandType::CameraPowerOff;
+      break;
+    case CommandType::CameraPowerOff:
+      inverse = CommandType::CameraPowerOn;
+      break;
+    case CommandType::KeypointGo:
+    case CommandType::SetRunState:
+      inverse = CommandType::StopMotion;
+      break;
+    case CommandType::StopMotion:
+      return false;
     default:
       return false;
   }
@@ -98,7 +111,7 @@ inline bool makeGeneratedStopStep(const SceneStep& start, SceneStep& stop) {
   return true;
 }
 
-inline void generateStopSteps(SceneRecord& record) {
+inline void buildGeneratedStopSteps(SceneRecord& record) {
   record.stopCount = 0;
   for (uint8_t i = record.startCount; i > 0; --i) {
     SceneStep generated;
@@ -109,6 +122,10 @@ inline void generateStopSteps(SceneRecord& record) {
   for (uint8_t i = record.stopCount; i < CONFIG_MAX_SCENE_STEPS; ++i) {
     record.stopSteps[i] = SceneStep{};
   }
+}
+
+inline void generateStopSteps(SceneRecord& record) {
+  buildGeneratedStopSteps(record);
 }
 
 enum class ScenePhase : uint8_t {
@@ -143,6 +160,7 @@ enum class SceneValidationStatus : uint8_t {
   WaitOutOfRange,
   TooManyTargets,
   Busy,
+  TooManyBleLinks,
 };
 
 enum class SceneRunStatus : uint8_t {
@@ -157,6 +175,12 @@ enum class SceneRunStatus : uint8_t {
   Canceled,
 };
 
+struct SceneExecutionJournal {
+  SceneId sceneId = kInvalidSceneId;
+  bool armed = false;
+  SceneStepMask startedStepMask = 0;
+};
+
 struct SceneProgress {
   SceneId sceneId = kInvalidSceneId;
   ScenePhase phase = ScenePhase::Idle;
@@ -167,6 +191,16 @@ struct SceneProgress {
   SceneStepResult stepResult = SceneStepResult::Pending;
   InstanceId connectTarget = kInvalidInstanceId;
   char detail[48] = "";
+  SceneStepMask startedStepMask = 0;
+  SceneStepMask failedStartStepMask = 0;
+  SceneStepMask failedStopStepMask = 0;
+  uint32_t armedSinceMs = 0;
+  bool degraded = false;
+  char degradedDetail[64] = "";
+  uint8_t confirmedRecordingCount = 0;
+  uint8_t unconfirmedTriggerCount = 0;
+  uint8_t droppedCount = 0;
+  bool anyStopFailed = false;
 };
 
 }  // namespace studio

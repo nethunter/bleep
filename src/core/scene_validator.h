@@ -5,6 +5,8 @@
 
 namespace studio {
 
+BleSlotKey sceneTargetBleSlotKey(const DeviceRecord& record);
+
 class SceneValidator {
  public:
   explicit SceneValidator(const DeviceManager& devices) : devices_(devices) {}

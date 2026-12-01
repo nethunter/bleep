@@ -111,5 +111,13 @@ int main(int, char**) {
   RUN_TEST(test_mesh_store_separate_sequence_backend_and_cursor_restore);
   RUN_TEST(test_proxy_transport_cooldown_and_zhiyun_to_aputure_failover);
   RUN_TEST(test_device_manager_priority_lru_motion_protection_and_drop_grace);
+  RUN_TEST(test_nvs_overflow_never_wipes_and_scene_store_uses_exact_size_and_compact_generated);
+  RUN_TEST(test_best_effort_stop_continues_across_failures_and_skips_unstarted_blind_toggles);
+  RUN_TEST(test_retry_failed_start_skips_already_started_blind_toggles);
+  RUN_TEST(test_leading_wait_step_honored_on_start_stop_and_wraparound);
+  RUN_TEST(test_scene_health_monitoring_honest_classification_and_insta360_timeout);
+  RUN_TEST(test_validator_enforces_four_ble_link_budget_and_expanded_command_traits);
+  RUN_TEST(test_parallel_step_waves_batch_distinct_targets_and_preserve_barriers);
+  RUN_TEST(test_early_network_policy_is_throttled_to_250ms_and_retained_ha_protected);
   return UNITY_END();
 }

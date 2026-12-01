@@ -579,3 +579,158 @@ void test_transact_rolls_back_registry_on_mutation_failure() {
   TEST_ASSERT_NOT_NULL(record);
   TEST_ASSERT_EQUAL_STRING("Camera", record->displayName);
 }
+
+namespace {
+
+class SizedOverflowBackend : public studio::IConfigBackend {
+ public:
+  size_t size() const override { return reportedSize; }
+
+  ReadStatus readChecked(uint8_t* destination, size_t capacity,
+                         size_t& outLength) override {
+    lastReadCapacity = capacity;
+    if (reportedSize == 0) {
+      outLength = 0;
+      return ReadStatus::Missing;
+    }
+    if (reportedSize > capacity || forceOverflow) {
+      outLength = 0;
+      return ReadStatus::Overflow;
+    }
+    std::memcpy(destination, data, length);
+    outLength = length;
+    return ReadStatus::Ok;
+  }
+
+  size_t read(uint8_t* destination, size_t capacity) override {
+    size_t outLength = 0;
+    return readChecked(destination, capacity, outLength) == ReadStatus::Ok
+               ? outLength
+               : 0;
+  }
+
+  bool write(const uint8_t* bytes, size_t len) override {
+    ++writeCount;
+    if (len > sizeof(data)) return false;
+    std::memcpy(data, bytes, len);
+    length = len;
+    reportedSize = len;
+    return true;
+  }
+
+  uint8_t data[studio::SceneStore::kMaxBlobSize] = {};
+  size_t length = 0;
+  size_t reportedSize = 0;
+  size_t lastReadCapacity = 0;
+  int writeCount = 0;
+  bool forceOverflow = false;
+};
+
+}  // namespace
+
+void test_nvs_overflow_never_wipes_and_scene_store_uses_exact_size_and_compact_generated() {
+  // 1. Oversize NVS blob returns Corrupt (never Missing) and never wipes NVS.
+  SizedOverflowBackend overflowBackend;
+  overflowBackend.reportedSize = studio::SceneStore::kMaxBlobSize + 64;
+  MemoryBackend deviceBackend;
+  FakeDriver canon(studio::DriverId::CanonBle);
+  studio::DeviceDriver* drivers[] = {&canon};
+  studio::DeviceManager devices(deviceBackend, drivers, 1);
+  TEST_ASSERT_TRUE(devices.begin());
+
+  studio::SceneStore overflowStore(overflowBackend);
+  studio::SceneRegistry overflowRegistry;
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::ConfigLoadStatus::Corrupt),
+      static_cast<int>(overflowStore.load(overflowRegistry)));
+  TEST_ASSERT_EQUAL_INT(0, overflowBackend.writeCount);
+
+  studio::SceneService guardedService(overflowBackend, devices);
+  TEST_ASSERT_FALSE(guardedService.begin());
+  TEST_ASSERT_EQUAL_INT(0, overflowBackend.writeCount);
+
+  // Also verify ConfigStore treats overflow as Corrupt rather than Missing.
+  SizedOverflowBackend deviceOverflow;
+  deviceOverflow.reportedSize = studio::ConfigStore::kMaxBlobSize + 32;
+  studio::ConfigStore deviceStore(deviceOverflow);
+  studio::DeviceRegistry devReg;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ConfigLoadStatus::Corrupt),
+                        static_cast<int>(deviceStore.load(devReg)));
+  TEST_ASSERT_EQUAL_INT(0, deviceOverflow.writeCount);
+
+  // 2. Compact Generated stop serialization omits deterministic stop steps,
+  // recomputes them on load, and allocates exact blob size on load.
+  SizedOverflowBackend compactBackend;
+  SizedOverflowBackend customBackend;
+  studio::SceneStore compactStore(compactBackend);
+  studio::SceneStore customStore(customBackend);
+
+  studio::SceneRegistry generatedReg;
+  studio::SceneId genId = studio::kInvalidSceneId;
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::SceneRegistryStatus::Ok),
+      static_cast<int>(generatedReg.add("Compact", genId)));
+  studio::SceneRecord* rec = generatedReg.find(genId);
+  rec->startCount = 4;
+  rec->startSteps[0] = studio::makeActionStep(1, studio::CommandType::TurnOn);
+  rec->startSteps[1] = studio::makeWaitStep(250);
+  rec->startSteps[2] =
+      studio::makeActionStep(2, studio::CommandType::RecordStart);
+  rec->startSteps[3] =
+      studio::makeActionStep(3, studio::CommandType::RecordStart);
+  rec->stopMode = studio::SceneStopMode::Generated;
+  studio::generateStopSteps(*rec);
+  TEST_ASSERT_TRUE(compactStore.save(generatedReg));
+
+  // Same steps saved as Custom must be significantly larger (4 * 22 = 88 B).
+  studio::SceneRegistry customReg = generatedReg;
+  customReg.find(genId)->stopMode = studio::SceneStopMode::Custom;
+  TEST_ASSERT_TRUE(customStore.save(customReg));
+  TEST_ASSERT_EQUAL_UINT32(compactBackend.length + 4 * 22,
+                           customBackend.length);
+
+  studio::SceneRegistry reloaded;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ConfigLoadStatus::Loaded),
+                        static_cast<int>(compactStore.load(reloaded)));
+  // Exact-sized allocation: load requested exactly the stored blob length.
+  TEST_ASSERT_EQUAL_UINT32(compactBackend.length,
+                           compactBackend.lastReadCapacity);
+  TEST_ASSERT_EQUAL_UINT32(1, reloaded.count());
+  const studio::SceneRecord* loaded = reloaded.at(0);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneStopMode::Generated),
+                        static_cast<int>(loaded->stopMode));
+  TEST_ASSERT_EQUAL_UINT8(4, loaded->stopCount);
+  TEST_ASSERT_EQUAL_UINT32(3, loaded->stopSteps[0].targetId);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::CommandType::RecordStop),
+                        static_cast<int>(loaded->stopSteps[0].command));
+  TEST_ASSERT_EQUAL_UINT32(1, loaded->stopSteps[3].targetId);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::CommandType::TurnOff),
+                        static_cast<int>(loaded->stopSteps[3].command));
+
+  // 3. Backward-compatible loading of legacy v4 blobs that explicitly store
+  // Generated stop steps alongside stopMode == Generated.
+  SizedOverflowBackend legacyV4Backend;
+  legacyV4Backend.length = customBackend.length;
+  legacyV4Backend.reportedSize = customBackend.length;
+  std::memcpy(legacyV4Backend.data, customBackend.data, customBackend.length);
+  // Flip mode byte (offset: 15 header + 4 id + 1 enabled + 32 name + 1 start +
+  // 1 stop = 54) from Custom (1) to Generated (0) and recompute FNV-1a.
+  legacyV4Backend.data[54] = static_cast<uint8_t>(studio::SceneStopMode::Generated);
+  const uint32_t crc =
+      studio::fnv1a(legacyV4Backend.data, legacyV4Backend.length - 4);
+  legacyV4Backend.data[legacyV4Backend.length - 4] = crc & 0xff;
+  legacyV4Backend.data[legacyV4Backend.length - 3] = (crc >> 8) & 0xff;
+  legacyV4Backend.data[legacyV4Backend.length - 2] = (crc >> 16) & 0xff;
+  legacyV4Backend.data[legacyV4Backend.length - 1] = (crc >> 24) & 0xff;
+
+  studio::SceneStore legacyStore(legacyV4Backend);
+  studio::SceneRegistry legacyLoaded;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ConfigLoadStatus::Loaded),
+                        static_cast<int>(legacyStore.load(legacyLoaded)));
+  TEST_ASSERT_EQUAL_UINT32(1, legacyLoaded.count());
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneStopMode::Generated),
+                        static_cast<int>(legacyLoaded.at(0)->stopMode));
+  TEST_ASSERT_EQUAL_UINT8(4, legacyLoaded.at(0)->stopCount);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::CommandType::TurnOff),
+                        static_cast<int>(legacyLoaded.at(0)->stopSteps[3].command));
+}

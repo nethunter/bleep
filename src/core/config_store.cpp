@@ -26,12 +26,26 @@ static_assert(kHeaderSize +
 }  // namespace
 
 ConfigLoadStatus ConfigStore::load(DeviceRegistry& registry) {
-  std::unique_ptr<uint8_t[]> blob(
-      new (std::nothrow) uint8_t[kMaxBlobSize]);
-  if (!blob) return ConfigLoadStatus::Corrupt;
-  const size_t length = backend_.read(blob.get(), kMaxBlobSize);
-  if (length == 0) {
+  const size_t storedSize = backend_.size();
+  if (storedSize == 0) {
     return ConfigLoadStatus::Missing;
+  }
+  if (storedSize != IConfigBackend::kUnknownSize && storedSize > kMaxBlobSize) {
+    return ConfigLoadStatus::Corrupt;
+  }
+  const size_t bufferCapacity =
+      storedSize != IConfigBackend::kUnknownSize ? storedSize : kMaxBlobSize;
+  std::unique_ptr<uint8_t[]> blob(
+      new (std::nothrow) uint8_t[bufferCapacity]);
+  if (!blob) return ConfigLoadStatus::Corrupt;
+  size_t length = 0;
+  const IConfigBackend::ReadStatus readStatus =
+      backend_.readChecked(blob.get(), bufferCapacity, length);
+  if (readStatus == IConfigBackend::ReadStatus::Missing) {
+    return ConfigLoadStatus::Missing;
+  }
+  if (readStatus != IConfigBackend::ReadStatus::Ok || length == 0) {
+    return ConfigLoadStatus::Corrupt;
   }
   if (length < kHeaderSize + kChecksumSize ||
       std::memcmp(blob.get(), kMagic, sizeof(kMagic)) != 0) {

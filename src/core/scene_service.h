@@ -36,8 +36,14 @@ class SceneService {
 
   SceneRunStatus prepare(SceneId sceneId);
   SceneRunStatus start(SceneId sceneId);
+  SceneRunStatus retryFailedStart();
   SceneRunStatus stop();
   void cancel();
+
+  static bool readRecoveredJournal(SceneExecutionJournal& out) {
+    return SceneRunner::readRecoveredJournal(out);
+  }
+  static void clearJournal() { SceneRunner::clearJournal(); }
 
   void setEarlyNetworkPolicy(SceneRunner::NetworkStartPolicy policy) {
     runner_.setEarlyNetworkPolicy(policy);
