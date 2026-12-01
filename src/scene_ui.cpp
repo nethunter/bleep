@@ -99,6 +99,7 @@ struct RunChip {
   lv_obj_t* button = nullptr;
   lv_obj_t* icon = nullptr;
   lv_obj_t* ring = nullptr;
+  lv_obj_t* recDot = nullptr;
   ChipState state = ChipState::Unknown;
 };
 
@@ -1414,6 +1415,20 @@ void refreshRun() {
       lv_obj_clear_flag(chip.ring, LV_OBJ_FLAG_CLICKABLE);
       lv_obj_clear_flag(chip.ring, LV_OBJ_FLAG_SCROLLABLE);
 
+      chip.recDot = lv_obj_create(item);
+      lv_obj_set_size(chip.recDot, compactGrid ? 9 : 12, compactGrid ? 9 : 12);
+      lv_obj_set_style_radius(chip.recDot, LV_RADIUS_CIRCLE, 0);
+      lv_obj_set_style_bg_opa(chip.recDot, LV_OPA_COVER, 0);
+      lv_obj_set_style_bg_color(chip.recDot, lv_color_hex(kColTallyRed), 0);
+      lv_obj_set_style_border_width(chip.recDot, compactGrid ? 1 : 2, 0);
+      lv_obj_set_style_border_color(chip.recDot, lv_color_hex(kColBg), 0);
+      lv_obj_set_style_pad_all(chip.recDot, 0, 0);
+      lv_obj_clear_flag(chip.recDot, LV_OBJ_FLAG_CLICKABLE);
+      lv_obj_clear_flag(chip.recDot, LV_OBJ_FLAG_SCROLLABLE);
+      lv_obj_add_flag(chip.recDot, LV_OBJ_FLAG_HIDDEN);
+      lv_obj_align_to(chip.recDot, chip.button, LV_ALIGN_TOP_RIGHT,
+                      compactGrid ? 2 : 1, 0);
+
       lv_obj_t* name = lv_label_create(item);
       lv_label_set_text(name, device != nullptr ? device->displayName : "?");
       lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
@@ -1473,17 +1488,24 @@ void refreshRun() {
       stopChipAnimation(chip);
       chip.state = nextState;
       lv_obj_set_style_border_opa(chip.ring, LV_OPA_COVER, 0);
-      const bool thickRing = nextState == ChipState::RecordingConfirmed ||
-                             nextState == ChipState::RecordingUnconfirmed ||
-                             nextState == ChipState::Failed ||
+      const bool thickRing = nextState == ChipState::Failed ||
                              nextState == ChipState::Dropped;
       lv_obj_set_style_border_width(chip.ring, thickRing ? 3 : 2, 0);
-      if (nextState == ChipState::Ready) {
+      if (chip.recDot != nullptr) {
+        if (nextState == ChipState::RecordingConfirmed) {
+          lv_obj_set_style_bg_color(chip.recDot, lv_color_hex(kColTallyRed), 0);
+          lv_obj_clear_flag(chip.recDot, LV_OBJ_FLAG_HIDDEN);
+        } else if (nextState == ChipState::RecordingUnconfirmed) {
+          lv_obj_set_style_bg_color(chip.recDot, lv_color_hex(kColWarn), 0);
+          lv_obj_clear_flag(chip.recDot, LV_OBJ_FLAG_HIDDEN);
+        } else {
+          lv_obj_add_flag(chip.recDot, LV_OBJ_FLAG_HIDDEN);
+        }
+      }
+      if (nextState == ChipState::Ready ||
+          nextState == ChipState::RecordingConfirmed ||
+          nextState == ChipState::RecordingUnconfirmed) {
         lv_obj_set_style_border_color(chip.ring, lv_color_hex(kColOk), 0);
-      } else if (nextState == ChipState::RecordingConfirmed) {
-        lv_obj_set_style_border_color(chip.ring, lv_color_hex(kColTallyRed), 0);
-      } else if (nextState == ChipState::RecordingUnconfirmed) {
-        lv_obj_set_style_border_color(chip.ring, lv_color_hex(kColWarn), 0);
       } else if (nextState == ChipState::Failed ||
                  nextState == ChipState::Dropped) {
         lv_obj_set_style_border_color(chip.ring, lv_color_hex(kColTallyAlert),
