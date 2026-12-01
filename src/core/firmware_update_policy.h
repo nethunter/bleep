@@ -13,14 +13,16 @@ class FirmwareUpdatePolicy {
     DeferredByForeground,
   };
 
-  static constexpr uint32_t kStartupDelayMs = 5U * 1000U;
+  static constexpr uint32_t kStartupDelayMs = 30U * 1000U;
+  static constexpr uint32_t kStartupInactivityMs = 30U * 1000U;
   static constexpr uint32_t kIdleDelayMs = 10U * 60U * 1000U;
   static constexpr uint32_t kCheckIntervalMs = 24U * 60U * 60U * 1000U;
 
   void begin(uint32_t nowMs);
   void noteUserActivity(uint32_t nowMs);
   void requestImmediate();
-  bool shouldCheck(uint32_t nowMs, bool runtimeIdle, bool wifiConfigured) const;
+  bool shouldCheck(uint32_t nowMs, bool runtimeIdle, bool wifiConfigured,
+                   bool autoCheckEnabled = true) const;
   void checked(uint32_t nowMs, bool success);
   void deferStartup();
 

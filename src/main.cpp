@@ -2,11 +2,15 @@
 
 #include <Arduino.h>
 #include <Wire.h>
+#include <esp_sntp.h>
+#include <esp_task_wdt.h>
 #include <lvgl.h>
 #include <LovyanGFX.hpp>
+#include <sys/time.h>
 
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 
 #include "build_info.h"
 #include "driver_config.h"
@@ -14,8 +18,10 @@
 #include "core/ble/ble_runtime.h"
 #endif
 #include "core/device_manager.h"
+#include "core/panel_settings.h"
 #include "core/scene_service.h"
 #include "core/system_info.h"
+#include "core/wifi_arbiter.h"
 #include "fonts/ui_fonts.h"
 #include "haptic_feedback.h"
 #include "firmware_update.h"
@@ -52,6 +58,7 @@ constexpr int touchInt = 0;
 
 constexpr uint8_t ioExpanderAddr = 0x43;
 constexpr uint8_t touchAddr = 0x15;
+constexpr uint8_t rtcAddr = 0x51;
 constexpr uint8_t ioDirectionReg = 0x03;
 constexpr uint8_t ioOutputReg = 0x05;
 constexpr uint8_t ioHighZReg = 0x07;
@@ -79,6 +86,12 @@ constexpr bool touchInvertY = TOUCH_INVERT_Y;
 #endif
 
 constexpr uint32_t i2cFreq = 400000;
+constexpr uint16_t i2cTimeoutMs = 15;
+constexpr uint8_t i2cRecoveryThreshold = 3;
+constexpr uint32_t i2cRecoveryCooldownMs = 1000;
+constexpr uint32_t touchReprobeIntervalMs = 2000;
+constexpr uint32_t rtcSyncPollIntervalMs = 5000;
+constexpr uint32_t taskWatchdogTimeoutSec = 8;
 constexpr uint16_t screenWidth = 240;
 constexpr uint16_t screenHeight = 240;
 // Keep DMA double buffering, but use narrow partial-render strips so the
@@ -147,6 +160,39 @@ static bool touchPresent = false;
 static uint8_t activeTouchAddr = board::touchAddr;
 static uint8_t touchChipId = 0;
 static uint8_t ioOutputState = 0;
+static bool backlightOn = false;
+static uint8_t consecutiveI2cErrors = 0;
+static bool i2cRecovering = false;
+static uint32_t lastI2cRecoveryMs = 0;
+static uint32_t lastTouchReprobeMs = 0;
+static bool rtcSeededOnBoot = false;
+static bool rtcSyncedThisSession = false;
+static uint32_t lastRtcSyncPollMs = 0;
+static bool taskWdtActive = false;
+static studio::ScreenAutoOff screenAutoOff;
+
+// Hook for integrator/UI to surface a fault-reset or recovered-scene notice
+// via ui::showBootNotice(pendingBootNotice()) once merged.
+const char* pendingBootNotice() { return studio::bootNotice(); }
+
+void enableTaskWatchdog() {
+  const esp_err_t initErr =
+      esp_task_wdt_init(board::taskWatchdogTimeoutSec, true);
+  const esp_err_t addErr = esp_task_wdt_add(nullptr);
+  if (initErr == ESP_OK || addErr == ESP_OK) {
+    taskWdtActive = true;
+    esp_task_wdt_reset();
+  }
+  DEBUG_PORT.printf("wdt event=init timeout_s=%lu init=%d add=%d\n",
+                    static_cast<unsigned long>(board::taskWatchdogTimeoutSec),
+                    static_cast<int>(initErr), static_cast<int>(addErr));
+}
+
+void feedTaskWatchdog() {
+  if (taskWdtActive) {
+    esp_task_wdt_reset();
+  }
+}
 
 studio::LinkState currentLink() {
   return studio::devices()
@@ -168,15 +214,19 @@ const char* linkLabel(studio::LinkState link) {
   return "unknown";
 }
 
-void logRuntimeStats(const char* event) {
-  const studio::SystemInfo info = studio::systemInfo();
-  DEBUG_PORT.printf("runtime event=%s uptime_ms=%lu link=%s free_heap=%lu min_free_heap=%lu max_alloc=%lu wifi=%s\n",
-                    event, static_cast<unsigned long>(millis()),
-                    linkLabel(currentLink()),
-                    static_cast<unsigned long>(info.freeHeap),
-                    static_cast<unsigned long>(info.minimumFreeHeap),
-                    static_cast<unsigned long>(info.largestFreeBlock),
-                    info.wifiState);
+void logRuntimeStats(const char* event, const studio::SystemInfo* cached = nullptr) {
+  const studio::SystemInfo info =
+      cached != nullptr ? *cached : studio::systemInfo();
+  DEBUG_PORT.printf(
+      "runtime event=%s uptime_ms=%lu link=%s free_heap=%lu min_free_heap=%lu "
+      "max_alloc=%lu wifi=%s reset=%s fault=%u nvs=%lu/%lu\n",
+      event, static_cast<unsigned long>(millis()), linkLabel(currentLink()),
+      static_cast<unsigned long>(info.freeHeap),
+      static_cast<unsigned long>(info.minimumFreeHeap),
+      static_cast<unsigned long>(info.largestFreeBlock), info.wifiState,
+      info.resetReason, info.resetWasFault ? 1u : 0u,
+      static_cast<unsigned long>(info.nvsUsedEntries),
+      static_cast<unsigned long>(info.nvsTotalEntries));
 }
 
 enum class DebugDevicePhase : uint8_t {
@@ -513,6 +563,15 @@ bool i2cWrite8(uint8_t addr, uint8_t reg, uint8_t value) {
   return Wire.endTransmission() == 0;
 }
 
+bool i2cWriteBytes(uint8_t addr, uint8_t reg, const uint8_t* data, size_t len) {
+  Wire.beginTransmission(addr);
+  Wire.write(reg);
+  for (size_t i = 0; i < len; ++i) {
+    Wire.write(data[i]);
+  }
+  return Wire.endTransmission() == 0;
+}
+
 bool i2cRead(uint8_t addr, uint8_t reg, uint8_t* data, size_t len) {
   Wire.beginTransmission(addr);
   Wire.write(reg);
@@ -548,13 +607,110 @@ void scanI2cBus() {
   DEBUG_PORT.println();
 }
 
-void ioSetPin(uint8_t pin, bool high) {
+bool initTouch(bool logFailure = true);
+
+void recoverI2cBus(bool bypassCooldown = false) {
+  if (i2cRecovering) return;
+  const uint32_t now = millis();
+  if (!bypassCooldown && lastI2cRecoveryMs != 0 &&
+      static_cast<uint32_t>(now - lastI2cRecoveryMs) <
+          board::i2cRecoveryCooldownMs) {
+    return;
+  }
+  i2cRecovering = true;
+  lastI2cRecoveryMs = now;
+  consecutiveI2cErrors = 0;
+  DEBUG_PORT.println("i2c event=recovery_begin");
+
+  // 9-SCL-clock bus clear to release a slave holding SDA low, followed by a
+  // clean STOP condition before restarting the I2C peripheral.
+  Wire.end();
+  pinMode(board::i2cSda, INPUT_PULLUP);
+  pinMode(board::i2cScl, OUTPUT);
+  digitalWrite(board::i2cScl, HIGH);
+  delayMicroseconds(10);
+  for (int i = 0; i < 9; ++i) {
+    digitalWrite(board::i2cScl, LOW);
+    delayMicroseconds(10);
+    digitalWrite(board::i2cScl, HIGH);
+    delayMicroseconds(10);
+  }
+  pinMode(board::i2cSda, OUTPUT);
+  digitalWrite(board::i2cSda, LOW);
+  delayMicroseconds(10);
+  digitalWrite(board::i2cScl, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(board::i2cSda, HIGH);
+  delayMicroseconds(10);
+  pinMode(board::i2cSda, INPUT_PULLUP);
+
+  Wire.begin(board::i2cSda, board::i2cScl, board::i2cFreq);
+  Wire.setTimeOut(board::i2cTimeoutMs);
+
+  // Re-sync PI4IOE5V6408 registers, force the haptic motor bit OFF so a
+  // mid-buzz glitch can never stick the motor ON, and power-cycle CST816D
+  // via ioTouchPower (P3).
+  constexpr uint8_t enabledPins =
+      (1U << board::ioVibrationMotor) | (1U << 1) | (1U << board::ioBacklight) |
+      (1U << board::ioTouchPower) | (1U << board::ioPanelPower);
+  i2cWrite8(board::ioExpanderAddr, board::ioDirectionReg, enabledPins);
+  i2cWrite8(board::ioExpanderAddr, board::ioHighZReg,
+            static_cast<uint8_t>(~enabledPins));
+  const uint8_t safeState =
+      (ioOutputState & ~(1U << board::ioVibrationMotor)) |
+      (1U << board::ioPanelPower);
+  const uint8_t touchOffState = safeState & ~(1U << board::ioTouchPower);
+  i2cWrite8(board::ioExpanderAddr, board::ioOutputReg, touchOffState);
+  delay(15);
+  ioOutputState = safeState | (1U << board::ioTouchPower);
+  const bool expanderOk =
+      i2cWrite8(board::ioExpanderAddr, board::ioOutputReg, ioOutputState);
+  delay(50);
+
+  touchPresent = initTouch(false);
+  feedTaskWatchdog();
+  DEBUG_PORT.printf("i2c event=recovery_done expander=%u touch=%u\n",
+                    expanderOk ? 1u : 0u, touchPresent ? 1u : 0u);
+  i2cRecovering = false;
+}
+
+void recordI2cError() {
+  if (i2cRecovering) return;
+  if (consecutiveI2cErrors < 255U) {
+    ++consecutiveI2cErrors;
+  }
+  if (consecutiveI2cErrors >= board::i2cRecoveryThreshold) {
+    recoverI2cBus(false);
+  }
+}
+
+bool ioSetPin(uint8_t pin, bool high) {
   if (high) {
     ioOutputState |= (1U << pin);
   } else {
     ioOutputState &= ~(1U << pin);
   }
-  i2cWrite8(board::ioExpanderAddr, board::ioOutputReg, ioOutputState);
+  if (i2cWrite8(board::ioExpanderAddr, board::ioOutputReg, ioOutputState)) {
+    consecutiveI2cErrors = 0;
+    return true;
+  }
+  if (pin == board::ioVibrationMotor && !high) {
+    // Immediate retry + bus recovery on motor-OFF failure so haptics can never
+    // stick ON continuously during an audio take.
+    if (i2cWrite8(board::ioExpanderAddr, board::ioOutputReg, ioOutputState)) {
+      consecutiveI2cErrors = 0;
+      return true;
+    }
+    recoverI2cBus(true);
+    return false;
+  }
+  recordI2cError();
+  return false;
+}
+
+void setBacklight(bool on) {
+  backlightOn = on;
+  ioSetPin(board::ioBacklight, on);
 }
 
 void initIoExpander() {
@@ -563,14 +719,15 @@ void initIoExpander() {
       (1U << board::ioTouchPower) | (1U << board::ioPanelPower);
 
   ioOutputState = 0;
+  backlightOn = false;
   i2cWrite8(board::ioExpanderAddr, board::ioOutputReg, ioOutputState);
   i2cWrite8(board::ioExpanderAddr, board::ioDirectionReg, enabledPins);
-  i2cWrite8(board::ioExpanderAddr, board::ioHighZReg, static_cast<uint8_t>(~enabledPins));
-  ioSetPin(board::ioTouchPower, true);
-  delay(80);
-  ioSetPin(board::ioPanelPower, true);
-  delay(80);
-  ioSetPin(board::ioBacklight, true);
+  i2cWrite8(board::ioExpanderAddr, board::ioHighZReg,
+            static_cast<uint8_t>(~enabledPins));
+  // Bring up touch and panel rails together in one settle window; keep
+  // backlight OFF until the first Home frame finishes flushing.
+  ioOutputState = (1U << board::ioTouchPower) | (1U << board::ioPanelPower);
+  i2cWrite8(board::ioExpanderAddr, board::ioOutputReg, ioOutputState);
   delay(80);
 }
 
@@ -578,7 +735,7 @@ void setHapticMotor(bool enabled) {
   ioSetPin(board::ioVibrationMotor, enabled);
 }
 
-bool initTouch() {
+bool initTouch(bool logFailure) {
   activeTouchAddr = board::touchAddr;
 
   pinMode(board::touchInt, OUTPUT);
@@ -586,9 +743,12 @@ bool initTouch() {
   delay(1);
   digitalWrite(board::touchInt, LOW);
   delay(1);
+  pinMode(board::touchInt, INPUT);
 
   if (!i2cDevicePresent(activeTouchAddr)) {
-    DEBUG_PORT.printf("No CST816D at 0x%02X\n", activeTouchAddr);
+    if (logFailure) {
+      DEBUG_PORT.printf("No CST816D at 0x%02X\n", activeTouchAddr);
+    }
     return false;
   }
 
@@ -599,17 +759,70 @@ bool initTouch() {
 }
 
 bool readTouchRaw(uint16_t& rawX, uint16_t& rawY) {
-  uint8_t points = 0;
-  if (!i2cRead(activeTouchAddr, 0x02, &points, 1) || points == 0) {
+  uint8_t data[5] = {};
+  if (!i2cRead(activeTouchAddr, 0x02, data, sizeof(data))) {
+    recordI2cError();
     return false;
   }
-  uint8_t data[4] = {};
-  if (!i2cRead(activeTouchAddr, 0x03, data, sizeof(data))) {
+  consecutiveI2cErrors = 0;
+  if ((data[0] & 0x0FU) == 0U) {
     return false;
   }
-  rawX = static_cast<uint16_t>(((data[0] & 0x0F) << 8) | data[1]);
-  rawY = static_cast<uint16_t>(((data[2] & 0x0F) << 8) | data[3]);
+  rawX = static_cast<uint16_t>(((data[1] & 0x0FU) << 8) | data[2]);
+  rawY = static_cast<uint16_t>(((data[3] & 0x0FU) << 8) | data[4]);
   return true;
+}
+
+void pollTouchReprobe(uint32_t now) {
+  if (touchPresent) return;
+  if (static_cast<uint32_t>(now - lastTouchReprobeMs) <
+      board::touchReprobeIntervalMs) {
+    return;
+  }
+  lastTouchReprobeMs = now;
+  touchPresent = initTouch(false);
+}
+
+void seedTimeFromRtc() {
+  uint8_t regs[7] = {};
+  if (!i2cRead(board::rtcAddr, 0x02, regs, sizeof(regs))) {
+    return;
+  }
+  int64_t epoch = 0;
+  if (!studio::bm8563::decodeRegisters(regs, epoch)) {
+    return;
+  }
+  timeval tv = {};
+  tv.tv_sec = static_cast<time_t>(epoch);
+  tv.tv_usec = 0;
+  settimeofday(&tv, nullptr);
+  rtcSeededOnBoot = true;
+  DEBUG_PORT.printf("rtc event=seeded epoch=%lld\n",
+                    static_cast<long long>(epoch));
+}
+
+void pollRtcSync(uint32_t now) {
+  if (rtcSyncedThisSession) return;
+  if (static_cast<uint32_t>(now - lastRtcSyncPollMs) <
+      board::rtcSyncPollIntervalMs) {
+    return;
+  }
+  lastRtcSyncPollMs = now;
+  const int64_t epoch = static_cast<int64_t>(time(nullptr));
+  if (epoch <= studio::bm8563::kMinValidEpoch) return;
+  if (rtcSeededOnBoot && sntp_get_sync_status() != SNTP_SYNC_STATUS_COMPLETED) {
+    return;
+  }
+  uint8_t regs[7] = {};
+  if (!studio::bm8563::encodeEpoch(epoch, regs)) return;
+  // Clear Control_status_1 STOP bit and write 0x02..0x08 in one burst.
+  // Fail silently if the RTC is absent or NACKs.
+  rtcSyncedThisSession = true;
+  i2cWrite8(board::rtcAddr, 0x00, 0x00);
+  if (i2cWriteBytes(board::rtcAddr, 0x02, regs, sizeof(regs))) {
+    DEBUG_PORT.printf("rtc event=synced epoch=%lld\n",
+                      static_cast<long long>(epoch));
+  }
 }
 
 bool mapTouchPoint(uint16_t rawX, uint16_t rawY, uint16_t& x, uint16_t& y) {
@@ -644,9 +857,6 @@ bool readTouchPoint(uint16_t& x, uint16_t& y) {
 void lvFlush(lv_disp_drv_t* disp, const lv_area_t* area, lv_color_t* colorP) {
   const int32_t width = area->x2 - area->x1 + 1;
   const int32_t height = area->y2 - area->y1 + 1;
-  if (display.getStartCount() == 0) {
-    display.endWrite();
-  }
 #if DISPLAY_FLUSH_SWAP565
   display.pushImageDMA(area->x1, area->y1, width, height,
                        reinterpret_cast<lgfx::swap565_t*>(&colorP->full));
@@ -663,7 +873,15 @@ void lvTouchRead(lv_indev_drv_t*, lv_indev_data_t* data) {
   uint16_t x = 0;
   uint16_t y = 0;
 
-  if (touchPresent && readTouchPoint(x, y)) {
+  const uint32_t now = millis();
+  const bool contact = touchPresent && readTouchPoint(x, y);
+  const studio::ScreenAutoOff::InputResult input =
+      screenAutoOff.onTouch(now, contact);
+  if (input.wokeScreen) {
+    setBacklight(true);
+    firmware_update::service().noteUserActivity();
+  }
+  if (contact && !input.swallowInput) {
     firmware_update::service().noteUserActivity();
     lastX = x;
     lastY = y;
@@ -699,6 +917,8 @@ void handleHomePress() {
 }
 
 void pollButton() {
+  static bool bootGuardInitialized = false;
+  static bool waitingForBootRelease = false;
   static bool lastRawPressed = false;
   static bool stablePressed = false;
   static bool longPressHandled = false;
@@ -709,12 +929,36 @@ void pollButton() {
   const bool rawPressed = digitalRead(board::button) == LOW;
   const uint32_t now = millis();
 
+  // If the physical button is already held at power-on, wait for a debounced
+  // release before dispatching any press or long-press event.
+  if (!bootGuardInitialized) {
+    bootGuardInitialized = true;
+    if (rawPressed) {
+      waitingForBootRelease = true;
+      lastRawPressed = true;
+      stablePressed = true;
+      lastChangeMs = now;
+      return;
+    }
+  }
+  if (waitingForBootRelease) {
+    if (rawPressed != lastRawPressed) {
+      lastRawPressed = rawPressed;
+      lastChangeMs = now;
+    }
+    if (!rawPressed && (now - lastChangeMs) >= board::buttonDebounceMs) {
+      waitingForBootRelease = false;
+      stablePressed = false;
+    }
+    return;
+  }
+
   if (rawPressed != lastRawPressed) {
     lastRawPressed = rawPressed;
     lastChangeMs = now;
   }
 
-  if (rawPressed && stablePressed) {
+  if (rawPressed && stablePressed && !screenAutoOff.swallowingButton()) {
     if (!longPressHandled &&
         (now - pressStartedMs) >= board::buttonLongPressMs) {
       longPressHandled = true;
@@ -732,13 +976,26 @@ void pollButton() {
 
   stablePressed = rawPressed;
   if (stablePressed) {
+    const studio::ScreenAutoOff::InputResult input =
+        screenAutoOff.onButtonPress(now);
+    if (input.wokeScreen) {
+      setBacklight(true);
+    }
     firmware_update::service().noteUserActivity();
-    pressStartedMs = now;
-    longPressHandled = false;
-    homePressHandled = false;
+    if (input.swallowInput) {
+      pressStartedMs = 0;
+      longPressHandled = true;
+      homePressHandled = true;
+    } else {
+      pressStartedMs = now;
+      longPressHandled = false;
+      homePressHandled = false;
+    }
   } else {
+    const bool swallowed = screenAutoOff.swallowingButton();
+    screenAutoOff.onButtonRelease(now);
     pressStartedMs = 0;
-    if (!longPressHandled) {
+    if (!swallowed && !longPressHandled) {
       handleShortPress();
     }
     longPressHandled = false;
@@ -757,13 +1014,13 @@ void setupLvgl() {
   dispDrv.draw_buf = &drawBuf;
   lv_disp_drv_register(&dispDrv);
 
-  if (touchPresent) {
-    lv_indev_drv_init(&touchDrv);
-    touchDrv.type = LV_INDEV_TYPE_POINTER;
-    touchDrv.read_cb = lvTouchRead;
-    touchDrv.feedback_cb = lvTouchFeedback;
-    lv_indev_drv_register(&touchDrv);
-  }
+  // Always register the touch input driver so a lazy periodic re-probe brings
+  // touch online cleanly even if CST816D missed its initial boot probe.
+  lv_indev_drv_init(&touchDrv);
+  touchDrv.type = LV_INDEV_TYPE_POINTER;
+  touchDrv.read_cb = lvTouchRead;
+  touchDrv.feedback_cb = lvTouchFeedback;
+  lv_indev_drv_register(&touchDrv);
 }
 
 lv_obj_t* earlyRecoveryScreen = nullptr;
@@ -838,17 +1095,24 @@ void showEarlyRecoveryStatus(const firmware_update::Snapshot& status) {
     earlyRecoveryStatusShown = true;
   }
   lv_timer_handler();
+  if (!backlightOn) {
+    display.waitDMA();
+    setBacklight(true);
+  }
 }
 
 void setup() {
   DEBUG_PORT.begin(115200);
-  delay(100);
 
   pinMode(board::button, INPUT_PULLUP);
   Wire.begin(board::i2cSda, board::i2cScl, board::i2cFreq);
+  Wire.setTimeOut(board::i2cTimeoutMs);
   initIoExpander();
   haptic_feedback::begin(setHapticMotor);
-  scanI2cBus();
+  seedTimeFromRtc();
+  if (std::strcmp(build_info::kReleaseChannel, "local") == 0) {
+    scanI2cBus();
+  }
 
   display.init();
   display.initDMA();
@@ -858,6 +1122,7 @@ void setup() {
   display.fillScreen(TFT_BLACK);
 
   touchPresent = initTouch();
+  lastTouchReprobeMs = millis();
   setupLvgl();
 
   // A journaled recovery replacement runs with only display, touch, LVGL, and
@@ -874,8 +1139,44 @@ void setup() {
     earlyRecoveryStatusShown = false;
   }
 
+  // Enable Task Watchdog on loopTask after early recovery handoff; normal
+  // runtime offloads blocking DNS/TLS/HTTP/STA connects off loop().
+  enableTaskWatchdog();
+
   studio::devices().begin();
   studio::scenes().begin();
+
+  // Detect fault resets and interrupted mid-shoot scenes persisted in
+  // RTC-noinit RAM, logging clearly and caching a concise boot notice for UI.
+  studio::SceneExecutionJournal recoveredJournal;
+  const bool hadArmedScene =
+      studio::SceneRunner::readRecoveredJournal(recoveredJournal);
+  const studio::ResetReason resetReason = studio::systemResetReason();
+  const char* recoveredSceneName = nullptr;
+  if (hadArmedScene) {
+    const studio::SceneRecord* scene =
+        studio::scenes().find(recoveredJournal.sceneId);
+    if (scene != nullptr && scene->name[0] != '\0') {
+      recoveredSceneName = scene->name;
+    }
+    studio::SceneRunner::clearJournal();
+    DEBUG_PORT.printf(
+        "boot event=recovered_armed_scene reset=%s fault=%u scene_id=%lu "
+        "scene=%s started_mask=0x%lx\n",
+        studio::resetReasonLabel(resetReason),
+        studio::resetReasonIsFault(resetReason) ? 1u : 0u,
+        static_cast<unsigned long>(recoveredJournal.sceneId),
+        recoveredSceneName != nullptr ? recoveredSceneName : "unknown",
+        static_cast<unsigned long>(recoveredJournal.startedStepMask));
+  }
+  char notice[96] = "";
+  if (studio::formatBootNotice(resetReason, hadArmedScene, recoveredSceneName,
+                               notice, sizeof(notice))) {
+    studio::setBootNotice(notice);
+    DEBUG_PORT.printf("boot event=notice reset=%s text=%s\n",
+                      studio::resetReasonLabel(resetReason), notice);
+  }
+
   // Mixed sequences may start Home Assistant's Wi-Fi while BLE peripherals
   // are still waking, but only after the BLE runtime holds its contiguous
   // initialization allocation and with headroom for the Wi-Fi driver's RX
@@ -883,17 +1184,32 @@ void setup() {
   // left ~33 KB free / 15 KB largest block).
   studio::scenes().setEarlyNetworkPolicy([]() {
 #if CONFIG_BLE_RUNTIME_ENABLED
-    if (studio::ble::bleCentral().activeCount() == 0) return false;
+    if (!studio::ble::bleCentral().begun() ||
+        !studio::ble::bleCentral().radioActive()) {
+      return false;
+    }
 #endif
     const studio::SystemInfo info = studio::systemInfo();
     return info.freeHeap >= 56000 && info.largestFreeBlock >= 40000;
   });
   wifi_configuration::service().begin();
   ui::init();
-  // Paint Home before the updater starts its five-second boot grace period.
+  const char* bootNoticeText = pendingBootNotice();
+  if (bootNoticeText != nullptr && bootNoticeText[0] != '\0') {
+    ui::showBootNotice(bootNoticeText);
+  }
+  // Paint Home before turning on the backlight or starting the updater's
+  // boot grace period, eliminating any uninitialized GRAM flash.
   lv_timer_handler();
+  display.waitDMA();
+  if (!backlightOn) {
+    setBacklight(true);
+  }
+  screenAutoOff.reset(millis());
   firmware_update::service().begin();
-  logRuntimeStats("boot");
+  feedTaskWatchdog();
+  const studio::SystemInfo bootInfo = studio::systemInfo();
+  logRuntimeStats("boot", &bootInfo);
 }
 
 void loop() {
@@ -901,13 +1217,14 @@ void loop() {
   static uint32_t lastStatsMs = millis();
   static studio::LinkState lastLink = currentLink();
   const uint32_t now = millis();
+  feedTaskWatchdog();
   lv_tick_inc(now - lastTickMs);
   lastTickMs = now;
 
 #if CONFIG_BLE_RUNTIME_ENABLED
   studio::ble::loopBleRuntime(now);
 #endif
-  studio::devices().loop();
+  studio::devices().loop(now);
   studio::scenes().loop(now);
   pollDebugSerial();
   pollDebugDeviceCommand();
@@ -919,6 +1236,9 @@ void loop() {
       ui::showingHome());
   firmware_update::service().loop();
   wifi_configuration::service().loop();
+  studio::wifiArbiter().loop(now);
+  pollTouchReprobe(now);
+  pollRtcSync(now);
   const studio::LinkState link = currentLink();
   if (link != lastLink) {
     lastLink = link;
@@ -930,8 +1250,12 @@ void loop() {
   }
   haptic_feedback::loop(now);
   pollButton();
+  if (screenAutoOff.tick(now, studio::panelSettings().get().screenAutoOffSec)) {
+    setBacklight(!screenAutoOff.screenOff());
+  }
   ui::tick();
 
   lv_timer_handler();
-  delay(5);
+  feedTaskWatchdog();
+  delay(1);
 }

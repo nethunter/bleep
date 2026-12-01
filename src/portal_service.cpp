@@ -62,8 +62,11 @@ void simSetWifiFeedback(Status status, const char* message) {
 #include "core/command_traits.h"
 #include "core/home_assistant_config.h"
 #include "core/panel_identity.h"
+#include "core/panel_settings.h"
 #include "core/preferences_store.h"
 #include "core/scene_service.h"
+#include "core/scene_validator.h"
+#include "core/wifi_arbiter.h"
 #include "devices/home_assistant/protocol.h"
 #include "assets/portal_logo.h"
 #include "captive_dns_codec.h"
@@ -84,6 +87,7 @@ constexpr uint32_t kTimeoutMs = 10 * 60 * 1000;
 constexpr size_t kDiscoveryLimit = 24;
 constexpr size_t kWifiScanLimit = 16;
 constexpr uint32_t kWifiConnectTimeoutMs = 15000;
+constexpr uint32_t kStartupStationTimeoutMs = 10000;
 constexpr uint32_t kLanHandoffDelayMs = 8000;
 enum class WifiJoinState : uint8_t { Idle, Connecting, Connected, Failed };
 
@@ -135,11 +139,8 @@ CaptiveDnsServer* dnsServer = nullptr;
 Status currentStatus = Status::Inactive;
 uint32_t lastActivity = 0;
 bool lanMode = false;
-// Deferred radio power-off after stop(); see finishRadioOff().
-bool radioOffPending = false;
-uint32_t radioOffStartedMs = 0;
-constexpr uint32_t kRadioOffSettleMs = 250;
-constexpr uint32_t kRadioOffTimeoutMs = 2000;
+bool startupStaJoinPending = false;
+uint32_t startupStaJoinStarted = 0;
 bool switchToLanPending = false;
 bool exitPending = false;
 bool setupScanPending = false;
@@ -258,6 +259,12 @@ const char* driverName(studio::DriverId id) {
     case studio::DriverId::HomeAssistant: return "Home Assistant Entity";
     case studio::DriverId::AputureLight: return "Aputure Light";
     case studio::DriverId::ZhiyunLight: return "ZHIYUN Light";
+    case studio::DriverId::GoPro: return "GoPro";
+    case studio::DriverId::Insta360: return "Insta360 GPS Remote";
+    case studio::DriverId::Insta360Mini: return "Insta360 Mini Remote";
+    case studio::DriverId::DjiOsmo: return "DJI Osmo";
+    case studio::DriverId::SonyCamera: return "Sony Camera";
+    case studio::DriverId::PhoneCamera: return "Phone Camera";
     default: return "Unavailable driver";
   }
 }
@@ -411,20 +418,33 @@ const char* validationMessage(studio::SceneValidationStatus status) {
     case studio::SceneValidationStatus::MissingCapability: return "A device does not support the selected action";
     case studio::SceneValidationStatus::WaitOutOfRange: return "Wait must be between 0 and 60000 ms";
     case studio::SceneValidationStatus::TooManyTargets: return "The sequence uses too many devices";
+    case studio::SceneValidationStatus::TooManyBleLinks: return "The sequence exceeds 4 simultaneous Bluetooth links";
     case studio::SceneValidationStatus::Busy: return "The sequence is currently busy";
     default: return "Sequence validation failed";
   }
 }
 
-bool connectStation(const char* ssid, const char* password, bool keepAp) {
+void disconnectStationSafely() {
+  esp_netif_t* station = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+  if (station != nullptr) esp_netif_dhcpc_stop(station);
+  WiFi.disconnect(false, false);
+}
+
+bool beginAsyncStationJoin(const char* ssid, const char* password) {
   if (ssid == nullptr || ssid[0] == '\0') return false;
-  WiFi.mode(keepAp ? WIFI_AP_STA : WIFI_STA);
-  WiFi.begin(ssid, password != nullptr ? password : "");
-  const uint32_t started = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - started < 10000) {
-    delay(10);
+  if (!studio::wifiArbiter().acquire(studio::WifiOwner::Portal,
+                                     studio::WifiModeRequest::Station)) {
+    return false;
   }
-  return WiFi.status() == WL_CONNECTED;
+  WiFi.begin(ssid, password != nullptr ? password : "");
+  std::strncpy(activeSsid, ssid, sizeof(activeSsid) - 1);
+  activeSsid[sizeof(activeSsid) - 1] = '\0';
+  std::strncpy(portalUrl, "Connecting...", sizeof(portalUrl) - 1);
+  portalUrl[sizeof(portalUrl) - 1] = '\0';
+  startupStaJoinPending = true;
+  startupStaJoinStarted = millis();
+  setStatus(Status::Starting, "Joining studio Wi-Fi");
+  return true;
 }
 
 bool authHttp(HTTPClient& http, const String& url, const char* token) {
@@ -481,7 +501,17 @@ void handleWifiSave() {
   setStatus(Status::Testing, "Joining studio Wi-Fi");
   std::snprintf(wifiJoinMessage, sizeof(wifiJoinMessage), "Connecting to %s…",
                 pendingWifiSsid);
-  WiFi.mode(WIFI_AP_STA);
+  if (!studio::wifiArbiter().acquire(studio::WifiOwner::Portal,
+                                     studio::WifiModeRequest::ApStation)) {
+    wifiJoinState = WifiJoinState::Failed;
+    std::strncpy(wifiJoinMessage, "Could not start Wi-Fi connection",
+                 sizeof(wifiJoinMessage) - 1);
+    wifiJoinMessage[sizeof(wifiJoinMessage) - 1] = '\0';
+    setStatus(Status::Ready, "Wi-Fi failed - retry");
+    server->send(500, "application/json",
+                 "{\"error\":\"Could not start Wi-Fi connection\"}");
+    return;
+  }
   WiFi.begin(pendingWifiSsid, pendingWifiPassword);
   server->send(202, "application/json",
                "{\"state\":\"connecting\",\"message\":\"Connecting to Wi-Fi…\"}");
@@ -995,6 +1025,281 @@ void handleSequenceMutation(studio::SceneId sceneId) {
   sendJson(200, response);
 }
 
+void handlePreflight() {
+  touch();
+  JsonDocument doc;
+  doc["max_ble_links"] = CONFIG_MAX_ACTIVE_LINKS;
+  doc["max_steps"] = CONFIG_MAX_SCENE_STEPS;
+  doc["max_targets"] = CONFIG_MAX_ACTIVE_INSTANCES;
+  JsonArray list = doc["scenes"].to<JsonArray>();
+
+  for (size_t i = 0; i < studio::scenes().count(); ++i) {
+    const studio::SceneRecord* scene = studio::scenes().at(i);
+    if (scene == nullptr) continue;
+
+    JsonObject item = list.add<JsonObject>();
+    item["id"] = scene->sceneId;
+    item["name"] = scene->name;
+    item["enabled"] = scene->enabled;
+    item["start_steps"] = scene->startCount;
+    item["stop_steps"] = scene->stopCount;
+    item["max_steps"] = CONFIG_MAX_SCENE_STEPS;
+
+    const studio::SceneValidationStatus status = studio::scenes().validate(*scene);
+    item["valid"] = status == studio::SceneValidationStatus::Ok;
+    if (status != studio::SceneValidationStatus::Ok) {
+      item["validation_error"] = validationMessage(status);
+    }
+
+    studio::BleSlotKey slots[CONFIG_MAX_ACTIVE_INSTANCES + 4] = {};
+    size_t slotCount = 0;
+    studio::InstanceId seenTargets[CONFIG_MAX_ACTIVE_INSTANCES + 4] = {};
+    size_t seenCount = 0;
+
+    JsonArray disabledTargets = item["disabled_targets"].to<JsonArray>();
+    JsonArray blindTargets = item["blind_targets"].to<JsonArray>();
+    JsonArray confirmedTargets = item["confirmed_targets"].to<JsonArray>();
+
+    const studio::SceneStep* lists[] = {scene->startSteps, scene->stopSteps};
+    const uint8_t counts[] = {scene->startCount, scene->stopCount};
+    for (size_t l = 0; l < 2; ++l) {
+      for (uint8_t s = 0; s < counts[l]; ++s) {
+        const studio::SceneStep& step = lists[l][s];
+        if (step.type != studio::SceneStepType::Action) continue;
+        bool alreadySeen = false;
+        for (size_t k = 0; k < seenCount; ++k) {
+          if (seenTargets[k] == step.targetId) {
+            alreadySeen = true;
+            break;
+          }
+        }
+        const studio::DeviceRecord* dev = studio::devices().find(step.targetId);
+        if (!alreadySeen && seenCount < sizeof(seenTargets) / sizeof(seenTargets[0])) {
+          seenTargets[seenCount++] = step.targetId;
+          if (dev == nullptr) {
+            char missing[24];
+            std::snprintf(missing, sizeof(missing), "Missing #%lu",
+                          static_cast<unsigned long>(step.targetId));
+            disabledTargets.add(missing);
+          } else {
+            if (!dev->enabled) {
+              disabledTargets.add(dev->displayName);
+            }
+            const studio::BleSlotKey key = studio::sceneTargetBleSlotKey(*dev);
+            if (key.valid()) {
+              bool knownSlot = false;
+              for (size_t k = 0; k < slotCount; ++k) {
+                if (slots[k] == key) {
+                  knownSlot = true;
+                  break;
+                }
+              }
+              if (!knownSlot && slotCount < sizeof(slots) / sizeof(slots[0])) {
+                slots[slotCount++] = key;
+              }
+            }
+            if (studio::commandBlindToggle(step.command)) {
+              blindTargets.add(dev->displayName);
+            } else {
+              confirmedTargets.add(dev->displayName);
+            }
+          }
+        }
+      }
+    }
+    item["ble_slots"] = slotCount;
+    item["ble_limit"] = CONFIG_MAX_ACTIVE_LINKS;
+    item["target_count"] = seenCount;
+  }
+  sendJson(200, doc);
+}
+
+void handleBackupExport() {
+  touch();
+  JsonDocument doc;
+  doc["version"] = 1;
+  doc["panel_id"] = panelIdentity;
+
+  JsonArray devicesArr = doc["devices"].to<JsonArray>();
+  for (size_t i = 0; i < studio::devices().count(); ++i) {
+    const studio::DeviceRecord* rec = studio::devices().at(i);
+    if (rec == nullptr) continue;
+    JsonObject obj = devicesArr.add<JsonObject>();
+    obj["id"] = rec->instanceId;
+    obj["name"] = rec->displayName;
+    obj["driver_id"] = static_cast<uint16_t>(rec->driverId);
+    obj["driver"] = driverName(rec->driverId);
+    obj["enabled"] = rec->enabled;
+    if (rec->homeAssistantEntityId[0] != '\0') {
+      obj["entity_id"] = rec->homeAssistantEntityId;
+    }
+  }
+
+  JsonArray seqArr = doc["sequences"].to<JsonArray>();
+  for (size_t i = 0; i < studio::scenes().count(); ++i) {
+    const studio::SceneRecord* rec = studio::scenes().at(i);
+    if (rec != nullptr) serializeScene(seqArr.add<JsonObject>(), *rec);
+  }
+
+  studio::PreferencesHomeAssistantBackend haBackend;
+  studio::HomeAssistantConfigStore haStore(haBackend);
+  studio::HomeAssistantConfig haCfg;
+  haStore.load(haCfg);
+  JsonObject haObj = doc["home_assistant"].to<JsonObject>();
+  haObj["configured"] = haCfg.homeAssistantConfigured;
+  haObj["url"] = haCfg.baseUrl;
+  haObj["token_redacted"] = true;
+
+  const studio::PanelSettings& ps = studio::panelSettings().get();
+  JsonObject settingsObj = doc["settings"].to<JsonObject>();
+  settingsObj["haptic_enabled"] = ps.hapticEnabled;
+  settingsObj["cut_guard"] = ps.cutGuard;
+  settingsObj["auto_update_check"] = ps.autoUpdateCheck;
+  settingsObj["screen_auto_off_sec"] = ps.screenAutoOffSec;
+
+  server->sendHeader("Cache-Control", "no-store");
+  server->sendHeader("Content-Disposition",
+                     "attachment; filename=\"bleep-backup.json\"");
+  sendJson(200, doc);
+}
+
+void handleBackupImport() {
+  if (!requireMutation()) return;
+  if (!server->hasArg("plain") || server->arg("plain").length() > 16384) {
+    sendError(413, "request_too_large", "Backup file is missing or too large");
+    return;
+  }
+  JsonDocument request;
+  if (deserializeJson(request, server->arg("plain")) != DeserializationError::Ok) {
+    sendError(400, "invalid_json", "Backup payload is not valid JSON");
+    return;
+  }
+  if ((request["version"] | 0) != 1) {
+    sendError(422, "unsupported_version", "Unsupported backup version");
+    return;
+  }
+
+  size_t restoredDevices = 0;
+  size_t restoredSequences = 0;
+  size_t skippedSequences = 0;
+  JsonDocument response;
+  JsonArray warnings = response["warnings"].to<JsonArray>();
+
+  if (request["devices"].is<JsonArrayConst>()) {
+    for (JsonObjectConst devObj : request["devices"].as<JsonArrayConst>()) {
+      const studio::InstanceId id = devObj["id"] | studio::kInvalidInstanceId;
+      const char* name = devObj["name"] | "";
+      const bool enabled = devObj["enabled"] | true;
+      const studio::DeviceRecord* existing =
+          id != studio::kInvalidInstanceId ? studio::devices().find(id)
+                                           : nullptr;
+      if (existing == nullptr) {
+        continue;
+      }
+      if (name[0] != '\0' && std::strlen(name) < studio::kDeviceNameCapacity) {
+        if (studio::devices().update(id, name, enabled) ==
+            studio::RegistryStatus::Ok) {
+          ++restoredDevices;
+        }
+      }
+    }
+  }
+
+  if (request["settings"].is<JsonObjectConst>()) {
+    JsonObjectConst s = request["settings"].as<JsonObjectConst>();
+    if (s["haptic_enabled"].is<bool>()) {
+      studio::panelSettings().setHapticEnabled(s["haptic_enabled"].as<bool>());
+    }
+    if (s["cut_guard"].is<bool>()) {
+      studio::panelSettings().setCutGuard(s["cut_guard"].as<bool>());
+    }
+    if (s["auto_update_check"].is<bool>()) {
+      studio::panelSettings().setAutoUpdateCheck(
+          s["auto_update_check"].as<bool>());
+    }
+    if (s["screen_auto_off_sec"].is<int>()) {
+      const int sec = s["screen_auto_off_sec"].as<int>();
+      if (sec >= 0 && sec <= 3600) {
+        studio::panelSettings().setScreenAutoOffSec(static_cast<uint16_t>(sec));
+      }
+    }
+  }
+
+  if (request["sequences"].is<JsonArrayConst>()) {
+    for (JsonObjectConst seqObj : request["sequences"].as<JsonArrayConst>()) {
+      const char* name = seqObj["name"] | "";
+      if (name[0] == '\0' || std::strlen(name) >= studio::kDeviceNameCapacity) {
+        ++skippedSequences;
+        continue;
+      }
+      studio::SceneRecord candidate;
+      std::strncpy(candidate.name, name, sizeof(candidate.name) - 1);
+      candidate.name[sizeof(candidate.name) - 1] = '\0';
+      candidate.enabled = seqObj["enabled"] | true;
+
+      const StepParseResult startRes = parseSceneSteps(
+          seqObj["start"], candidate.startSteps, candidate.startCount);
+      if (startRes.status != StepParseStatus::Ok) {
+        ++skippedSequences;
+        warnings.add(String("Skipped ") + name + ": invalid start step");
+        continue;
+      }
+      const char* stopMode = seqObj["stop_mode"] | "generated";
+      if (std::strcmp(stopMode, "custom") == 0) {
+        candidate.stopMode = studio::SceneStopMode::Custom;
+        const StepParseResult stopRes = parseSceneSteps(
+            seqObj["stop"], candidate.stopSteps, candidate.stopCount);
+        if (stopRes.status != StepParseStatus::Ok) {
+          ++skippedSequences;
+          warnings.add(String("Skipped ") + name + ": invalid stop step");
+          continue;
+        }
+      } else {
+        candidate.stopMode = studio::SceneStopMode::Generated;
+        studio::generateStopSteps(candidate);
+      }
+
+      const studio::SceneValidationStatus valid =
+          studio::scenes().validate(candidate);
+      if (valid != studio::SceneValidationStatus::Ok) {
+        ++skippedSequences;
+        warnings.add(String("Skipped ") + name + ": " + validationMessage(valid));
+        continue;
+      }
+
+      studio::SceneId targetId = studio::kInvalidSceneId;
+      for (size_t i = 0; i < studio::scenes().count(); ++i) {
+        const studio::SceneRecord* existing = studio::scenes().at(i);
+        if (existing != nullptr && std::strcmp(existing->name, name) == 0) {
+          targetId = existing->sceneId;
+          break;
+        }
+      }
+      if (targetId == studio::kInvalidSceneId) {
+        if (studio::scenes().add(name, targetId) !=
+            studio::SceneRegistryStatus::Ok) {
+          ++skippedSequences;
+          warnings.add(String("Skipped ") + name + ": storage full");
+          continue;
+        }
+      }
+      candidate.sceneId = targetId;
+      if (studio::scenes().replace(candidate) ==
+          studio::SceneRegistryStatus::Ok) {
+        ++restoredSequences;
+      } else {
+        ++skippedSequences;
+        warnings.add(String("Skipped ") + name + ": save failed");
+      }
+    }
+  }
+
+  response["restored_devices"] = restoredDevices;
+  response["restored_sequences"] = restoredSequences;
+  response["skipped_sequences"] = skippedSequences;
+  sendJson(200, response);
+}
+
 void handleExit() {
   if (!requireMutation()) return;
   JsonDocument response;
@@ -1031,6 +1336,9 @@ void installHandlers() {
   server->on("/api/devices", HTTP_GET, handleDevices);
   server->on("/api/sequences", HTTP_GET, handleSequences);
   server->on("/api/sequences", HTTP_POST, handleCreateSequence);
+  server->on("/api/preflight", HTTP_GET, handlePreflight);
+  server->on("/api/backup", HTTP_GET, handleBackupExport);
+  server->on("/api/backup", HTTP_POST, handleBackupImport);
   server->on("/api/exit", HTTP_POST, handleExit);
   server->on("/assets/bleep-logo.webp", HTTP_GET, [] {
     touch();
@@ -1099,11 +1407,15 @@ bool startCaptiveDns(IPAddress address) {
 bool startSetupAp() {
   MDNS.end();
   lanMode = false;
+  startupStaJoinPending = false;
   switchToLanPending = false;
   switchToLanAt = 0;
   wifiJoinState = WifiJoinState::Idle;
   std::strncpy(wifiJoinMessage, "Ready to connect", sizeof(wifiJoinMessage) - 1);
-  if (!WiFi.mode(WIFI_AP_STA)) return false;
+  if (!studio::wifiArbiter().acquire(studio::WifiOwner::Portal,
+                                     studio::WifiModeRequest::ApStation)) {
+    return false;
+  }
   delay(50);
   const IPAddress setupAddress(192, 168, 4, 1);
   const IPAddress setupMask(255, 255, 255, 0);
@@ -1114,7 +1426,7 @@ bool startSetupAp() {
   const IPAddress activeAddress = WiFi.softAPIP();
   if (!startServer(activeAddress) || !startCaptiveDns(activeAddress)) {
     destroyServer();
-    WiFi.softAPdisconnect(true);
+    WiFi.softAPdisconnect(false);
     return false;
   }
   lastSetupClientCount = 0xff;
@@ -1127,7 +1439,10 @@ bool startSetupAp() {
 bool beginSetupScan() {
   setupScanPending = false;
   wifiScanCount = 0;
-  WiFi.mode(WIFI_STA);
+  if (!studio::wifiArbiter().acquire(studio::WifiOwner::Portal,
+                                     studio::WifiModeRequest::Station)) {
+    return false;
+  }
   if (!wifi_scan::start()) return false;
   setupScanPending = true;
   setStatus(Status::Starting, "Scanning studio Wi-Fi");
@@ -1140,17 +1455,22 @@ void finishSetupScan() {
   cacheWifiScanResults(found);
   setupScanPending = false;
   if (!startSetupAp()) {
-    WiFi.mode(WIFI_OFF);
+    studio::wifiArbiter().release(studio::WifiOwner::Portal);
     setStatus(Status::Error, "Could not start Portal");
   }
 }
 
 bool startLanPortal() {
   lanMode = true;
+  startupStaJoinPending = false;
   switchToLanPending = false;
   switchToLanAt = 0;
-  WiFi.softAPdisconnect(true);
-  WiFi.mode(WIFI_STA);
+  if (!studio::wifiArbiter().acquire(studio::WifiOwner::Portal,
+                                     studio::WifiModeRequest::Station)) {
+    lanMode = false;
+    return false;
+  }
+  WiFi.softAPdisconnect(false);
   MDNS.end();
   if (MDNS.begin("bleep")) {
     MDNS.addService("http", "tcp", 80);
@@ -1159,10 +1479,20 @@ bool startLanPortal() {
                 WiFi.localIP().toString().c_str());
   if (!startServer(WiFi.localIP())) {
     MDNS.end();
+    lanMode = false;
     return false;
   }
   setStatus(Status::Ready, "LAN portal ready");
   return true;
+}
+
+void fallbackToSetupPortal() {
+  startupStaJoinPending = false;
+  disconnectStationSafely();
+  if (!beginSetupScan() && !startSetupAp()) {
+    studio::wifiArbiter().release(studio::WifiOwner::Portal);
+    setStatus(Status::Error, "Could not start Portal");
+  }
 }
 
 }  // namespace
@@ -1173,6 +1503,7 @@ bool begin() {
   studio::scenes().cancel();
   studio::devices().deactivateAll();
   exitPending = false;
+  startupStaJoinPending = false;
   std::snprintf(portalNonce, sizeof(portalNonce), "%08lX%08lX",
                 static_cast<unsigned long>(esp_random()),
                 static_cast<unsigned long>(esp_random()));
@@ -1187,20 +1518,14 @@ bool begin() {
   const studio::ConfigLoadStatus loaded = store.load(config);
   if (loaded != studio::ConfigLoadStatus::Corrupt && config.wifiConfigured &&
       config.wifiSsid[0] != '\0') {
-    setStatus(Status::Starting, "Joining studio Wi-Fi");
-    if (connectStation(config.wifiSsid, config.wifiPassword, false)) {
-      std::strncpy(activeSsid, config.wifiSsid, sizeof(activeSsid) - 1);
-      if (startLanPortal()) {
-        lastActivity = millis();
-        return true;
-      }
+    if (beginAsyncStationJoin(config.wifiSsid, config.wifiPassword)) {
+      lastActivity = millis();
+      return true;
     }
   }
 
-  WiFi.disconnect(true, false);
   if (!beginSetupScan() && !startSetupAp()) {
-    WiFi.softAPdisconnect(true);
-    WiFi.mode(WIFI_OFF);
+    studio::wifiArbiter().release(studio::WifiOwner::Portal);
     setStatus(Status::Error, "Could not start Portal");
     return false;
   }
@@ -1208,19 +1533,28 @@ bool begin() {
   return true;
 }
 
-void finishRadioOff(uint32_t now) {
-  if (!radioOffPending || now - radioOffStartedMs < kRadioOffSettleMs) return;
-  if (WiFi.status() == WL_CONNECTED &&
-      now - radioOffStartedMs < kRadioOffTimeoutMs) {
+void loop() {
+  const uint32_t now = millis();
+  studio::wifiArbiter().loop(now);
+  if (currentStatus == Status::Inactive || currentStatus == Status::Error) return;
+  if (startupStaJoinPending) {
+    const wl_status_t st = WiFi.status();
+    if (st == WL_CONNECTED && static_cast<uint32_t>(WiFi.localIP()) != 0) {
+      startupStaJoinPending = false;
+      touch();
+      if (!startLanPortal()) {
+        fallbackToSetupPortal();
+      }
+      return;
+    }
+    if (st == WL_NO_SSID_AVAIL || st == WL_CONNECT_FAILED ||
+        now - startupStaJoinStarted >= kStartupStationTimeoutMs) {
+      PORTAL_DEBUG_PORT.printf("portal startup sta failed status=%d\n",
+                               static_cast<int>(st));
+      fallbackToSetupPortal();
+    }
     return;
   }
-  WiFi.mode(WIFI_OFF);
-  radioOffPending = false;
-}
-
-void loop() {
-  finishRadioOff(millis());
-  if (currentStatus == Status::Inactive || currentStatus == Status::Error) return;
   if (setupScanPending) {
     finishSetupScan();
     return;
@@ -1284,18 +1618,16 @@ void loop() {
       static_cast<int32_t>(millis() - switchToLanAt) >= 0) {
     destroyServer();
     if (!startLanPortal()) {
-      WiFi.disconnect(true, false);
-      WiFi.mode(WIFI_OFF);
+      studio::wifiArbiter().release(studio::WifiOwner::Portal);
       setStatus(Status::Error, "LAN Portal failed");
       return;
     }
   }
   if (lanMode && WiFi.status() != WL_CONNECTED) {
     destroyServer();
-    WiFi.disconnect(true, false);
+    disconnectStationSafely();
     if (!startSetupAp()) {
-      WiFi.softAPdisconnect(true);
-      WiFi.mode(WIFI_OFF);
+      studio::wifiArbiter().release(studio::WifiOwner::Portal);
       setStatus(Status::Error, "Wi-Fi lost");
       return;
     }
@@ -1307,20 +1639,10 @@ void stop() {
   if (currentStatus == Status::Inactive) return;
   destroyServer();
   wifi_scan::cancel();
-  // Never deinitialize the driver in the same call that drops the station:
-  // the tcpip task still owes a DHCP release and sends it through the Wi-Fi
-  // driver (esp_netif_down -> dhcp_release_and_stop -> ieee80211_output),
-  // which faulted at a null driver pointer when Finish & Exit was pressed.
-  // Stop the DHCP client, disconnect, and let loop() power the radio off
-  // once the association is gone.
-  esp_netif_t* station = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-  if (station != nullptr) esp_netif_dhcpc_stop(station);
-  WiFi.disconnect(false, false);
-  WiFi.softAPdisconnect(false);
   MDNS.end();
-  radioOffPending = true;
-  radioOffStartedMs = millis();
+  studio::wifiArbiter().release(studio::WifiOwner::Portal);
   lanMode = false;
+  startupStaJoinPending = false;
   switchToLanPending = false;
   setupScanPending = false;
   portalScanPending = false;

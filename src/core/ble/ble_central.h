@@ -19,6 +19,16 @@ class BleCentral {
 
   LinkHandle acquire(BleCentralDelegate& delegate, const ConnectPolicy& policy);
   void release(LinkHandle link);
+  // Reference-counted radio lease decoupled from physical central link slots
+  // so peripheral drivers keep NimBLE initialized without consuming a
+  // NimBLEClient slot or blocking LRU central eviction.
+  bool retainRadio();
+  void releaseRadio();
+  bool setRadioScanObserver(BleCentralDelegate* observer, bool scanning);
+  void setInteractiveScan(bool active);
+  bool begun() const { return begun_; }
+  bool radioActive() const { return activeCount() > 0 || radioLeaseCount_ > 0; }
+  size_t radioLeaseCount() const { return radioLeaseCount_; }
   void loop(uint32_t nowMs);
 
   bool requestScan(LinkHandle link, bool clearTarget = false);
@@ -88,13 +98,23 @@ class BleCentral {
   void startNextQueuedConnect();
   bool controllerProcedureBusy() const;
   void clearClaim(LinkHandle link);
+  void shutdownIfIdle();
+
+  struct RadioScanObserver {
+    BleCentralDelegate* delegate = nullptr;
+    bool scanning = false;
+  };
+  static constexpr size_t kMaxRadioScanObservers = 2;
 
   IBleCentralBackend& backend_;
   Slot slots_[CONFIG_MAX_ACTIVE_LINKS] = {};
   Address claims_[CONFIG_MAX_ACTIVE_LINKS] = {};
   LinkHandle claimOwners_[CONFIG_MAX_ACTIVE_LINKS] = {};
+  RadioScanObserver scanObservers_[kMaxRadioScanObservers] = {};
+  size_t radioLeaseCount_ = 0;
   bool begun_ = false;
   bool scanRunning_ = false;
+  bool interactiveScan_ = false;
   uint32_t scanBurstEndsMs_ = 0;
   uint32_t scanResumeAtMs_ = 0;
   uint32_t nowMs_ = 0;

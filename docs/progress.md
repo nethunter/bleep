@@ -7,21 +7,21 @@ latest 5 session entries here; complete historical logs live in Git history.
 ## Current Baseline
 
 - **Firmware version:** `0.3.6` (`custom_firmware_version` in [platformio.ini](../platformio.ini))
-- **Git base:** `main` @ `5ad1f8b` (working tree includes pending codebase/doc cleanup)
+- **Git base:** `main` (high-stakes shoot hardening branch `feat/high-stakes-shoot-hardening` merged `--no-ff`)
 - **Target hardware:** CrowPanel 1.28" ESP32-C3 (`bleep` on `ota_0`, fixed `bleep_recovery` via `partitions/bleep_recovery.csv`)
 
 ## Latest Verified Build, Test & Memory Snapshot
 
 | Check / Environment | Result | Notes & Measurements |
 | --- | --- | --- |
-| `platformio test -e native` | **PASSED (102/102)** | Current working tree; protocol, mesh, registry, scene, and BLE logic |
-| `platformio run -e ui_sim` + `.pio/build/ui_sim/program` | **PASSED** | Full 240x240 screenshot traversal; 64 KiB LVGL heap (`25,424 B` free, `62%` used, `12,675 B` peak) |
+| `platformio test -e native` | **PASSED (127/127)** | Protocol, mesh, registry, scene, Wi-Fi arbiter, BLE, BM8563 RTC, screen auto-off, reset diagnostics |
+| `platformio run -e ui_sim` + `.pio/build/ui_sim/program` | **PASSED** | Full 240x240 screenshot traversal; 64 KiB LVGL heap (`45,552 B` free, `31%` used, `12,730 B` peak) |
 | `tools/run_protocol_labs.py` | **PASSED (8/8)** | `gopro_lab` `5/5`, `insta360_lab` `3/3` |
 | `scripts/test_firmware_update_tools.py` | **PASSED (7/7)** | Signed manifest, rollback, and layout checks |
-| `scripts/check_repository_artifacts.py` + Markdown links | **PASSED** | Zero broken local links across all `.md` files; zero private host paths; manual PDFs unchanged |
-| `platformio run -e bleep` | **PASSED** | ESP32-C3 (`44.9%` RAM: `147,220 B` / `327,680 B`; `69.5%` flash: `2,050,738 B` / `2,949,120 B`) |
-| `platformio run -e bleep_recovery` | **PASSED** | Compile-only check (`12.7%` RAM: `41,564 B`; `87.9%` flash: `921,782 B`) |
-| `platformio run -e bleep -t upload` | **PASSED** | Flashed to `ota_0` (`0x00120000`) over USB serial (`esptool.py`, hash verified, RTS reset) |
+| `scripts/check_repository_artifacts.py` | **PASSED** | Zero forbidden artifacts or private host paths; manual PDFs unchanged |
+| `platformio run -e bleep` | **PASSED** | ESP32-C3 (`44.4%` RAM: `145,532 B` / `327,680 B`; `71.4%` flash: `2,104,600 B` / `2,949,120 B`) |
+| `platformio run -e bleep_recovery` | **PASSED** | Compile-only check (`12.7%` RAM: `41,564 B`; `87.9%` flash: `922,016 B`) |
+| `platformio run -e bleep -t upload` | **Attempted** | Recorded in session summary below |
 
 ## Open Hardware Verification Gates
 
@@ -43,11 +43,18 @@ See [Device support](device-support.md) and each spec under `docs/protocols/devi
 
 ## Next Safe Task
 
-- Verify UI, Portal, Devices, and Scenes on the freshly flashed CrowPanel 1.28" unit (`lv_conf.h` widget/font trim), and run CI to verify `bleep_roboto` and isolated driver profiles.
+- Exercise the high-stakes shoot hardening changes (multi-device parallel scenes, best-effort Stop, Cut Guard, tally ring/haptics, Portal Pre-Flight/Backup, BM8563 RTC, and I2C/TWDT resilience) on hardware, and run CI to verify `bleep_roboto` and isolated driver profiles.
 
 ## Recent Sessions
 
-### Codebase Cleanup & Documentation / RE Restructure (pending commit)
+### High-Stakes Shoot Hardening (Waves 1 & 2)
+
+- **Wi-Fi, OTA & Main-Loop Resilience:** Added central ref-counted `WifiArbiter` (`WiFi.persistent(false)`, `setAutoReconnect(false)`, two-phase `250 ms` teardown) shared by OTA, Wi-Fi Config, Portal, and Home Assistant; offloaded OTA DNS/TLS checks and HA REST refreshes to bounded worker tasks + async Portal STA join; freed global TLS CA store; raised OTA heap gate (`56 KB / 40 KB`) + `30 s` user-activity gate + `autoUpdateCheck` toggle; added I2C 9-SCL bus clear + touch power-cycle recovery, 8 s Task Watchdog on `loop()`, BM8563 RTC (`0x51`) time cache, opt-in screen auto-off (`PanelSettings` v3), and reset-reason/NVS diagnostics + boot notice overlay.
+- **BLE, Mesh, Drivers & Scenes:** Fixed `activeSecurity` mid-SMP deadlock, non-connected `BleCentral::disconnect()` stranding, pre-registered peripheral GATT + clean `deinit(true)` + decoupled `retainRadio()` leases, pre-connect `setConnectionParams`, GATT cache reuse, Zhiyun->Aputure proxy failover + `30 ms` bus pacing, `mesh_seq` NVS key, priority-aware LRU with `motionActive` protection + 7 s transient-drop grace; hardened HA streaming WS parser (>2 KB frames), Tascam/DJI/GoPro/Canon/Insta360/Zhiyun/Aputure/Shark confirmation truth & multi-cam isolation; added best-effort `RunningStop` with RAM execution ledger + `RTC_NOINIT` journal, parallel step waves, upfront 4-BLE-link validation, NVS overflow-vs-missing guard, compact `SceneStore`, and scaled to 12 active instances / 16 scene steps.
+- **On-Set UX & Portal:** Added full-bezel red/amber/pulsing tally ring, `MM:SS` take timer, `Rolling`/`Stopped`/`DropAlert` haptics, 4x2 chip grid, accidental-cut/leave/Portal/Forget guards, Cut Guard, Quick Roll, warm scene switching, Arm-While-Connecting, lazy LVGL screen construction (`45.5 KiB` free LVGL heap at end of sim run), and Portal `/api/preflight` + redacted `/api/backup` with `<dialog>` modals.
+- **Verification:** `native` (`127/127`), `ui_sim` screenshot traversal + visual inspection, `run_protocol_labs.py` (`8/8`), `test_firmware_update_tools.py` (`7/7`), `check_repository_artifacts.py`, `bleep` (`145,532 B` RAM / `2,104,600 B` flash, 0 `src/` warnings), and `bleep_recovery` (`41,564 B` RAM / `922,016 B` flash) all passed.
+
+### Codebase Cleanup & Documentation / RE Restructure (`50fa809`)
 
 - **Codebase & assets:** Deleted dead files (`src/core/factory_reset.{h,cpp}`, `recovery/sim.cpp`, `tools/mesh_lab/mixed_light_cycle.py`, 9 unreferenced images in `website/assets/`), removed unused methods/constants across `src/`, `sim/`, and `test/`, gated `LV_FONT_ROBOTO_12` + disabled unused LVGL widgets (`LIST`, `KEYBOARD`, `MSGBOX`) in [lv_conf.h](../include/lv_conf.h), and removed the hazardous `26 0E` group power-on command (`vendor-power-get` / `vendor-power-soak`) from `tools/mesh_lab/mesh_probe.py`.
 - **Protocol & RE docs:** Reorganized `docs/protocols/` into `guides/`, `system/` (including shared `bluetooth-mesh-core.md`), and `devices/` (12 canonical device specs — adding 6 previously missing protocols, unifying Zhiyun and Insta360, resolving Aputure `26 0E`/unicast contradictions, and stripping private local paths while preserving all SHA-256 capture hashes and vectors).

@@ -11,6 +11,7 @@ enum class SceneRegistryStatus : uint8_t {
   Full,
   Invalid,
   NotFound,
+  StorageFull,
 };
 
 class SceneRegistry {

@@ -11,6 +11,9 @@ enum class FirmwareUpdateChannel : uint8_t { Stable = 0, Development = 1 };
 struct PanelSettings {
   bool hapticEnabled = true;
   FirmwareUpdateChannel firmwareUpdateChannel = FirmwareUpdateChannel::Stable;
+  bool autoUpdateCheck = true;
+  bool cutGuard = false;
+  uint16_t screenAutoOffSec = 0;
 };
 
 class PanelSettingsStore {
@@ -32,6 +35,9 @@ class PanelSettingsService {
   const PanelSettings& get() const { return settings_; }
   bool setHapticEnabled(bool enabled);
   bool setFirmwareUpdateChannel(FirmwareUpdateChannel channel);
+  bool setAutoUpdateCheck(bool enabled);
+  bool setCutGuard(bool enabled);
+  bool setScreenAutoOffSec(uint16_t seconds);
 
  private:
   PanelSettingsStore store_;

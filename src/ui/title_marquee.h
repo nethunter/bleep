@@ -2,7 +2,23 @@
 
 #include <lvgl.h>
 
+#include <cstring>
+
 namespace studio_ui {
+
+// Avoid resetting circular-scroll marquees and dirtying LVGL areas during
+// periodic refreshes when the rendered text has not changed.
+inline void setLabelTextIfChanged(lv_obj_t* label, const char* text) {
+  if (label == nullptr) {
+    return;
+  }
+  const char* safeText = text != nullptr ? text : "";
+  const char* current = lv_label_get_text(label);
+  if (current != nullptr && std::strcmp(current, safeText) == 0) {
+    return;
+  }
+  lv_label_set_text(label, safeText);
+}
 
 // Keep a screen title on one line and reveal overflow with a horizontal
 // marquee. Short titles remain centered and stationary.

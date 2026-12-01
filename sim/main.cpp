@@ -102,7 +102,34 @@ bool verifyHapticPatterns() {
   advanceHaptic(12);
   const bool errorExpected[] = {true, false, true, false,
                                 true, false, true, false};
-  return expectHapticStates(errorExpected, 8);
+  if (!expectHapticStates(errorExpected, 8)) return false;
+
+  haptic_feedback::begin(hapticOutput);
+  gHapticStateCount = 0;
+  haptic_feedback::request(haptic_feedback::Pattern::Rolling);
+  advanceHaptic(35);
+  advanceHaptic(30);
+  advanceHaptic(35);
+  const bool rollingExpected[] = {true, false, true, false};
+  if (!expectHapticStates(rollingExpected, 4)) return false;
+
+  haptic_feedback::begin(hapticOutput);
+  gHapticStateCount = 0;
+  haptic_feedback::request(haptic_feedback::Pattern::Stopped);
+  advanceHaptic(45);
+  const bool stoppedExpected[] = {true, false};
+  if (!expectHapticStates(stoppedExpected, 2)) return false;
+
+  haptic_feedback::begin(hapticOutput);
+  gHapticStateCount = 0;
+  haptic_feedback::request(haptic_feedback::Pattern::DropAlert);
+  advanceHaptic(80);
+  advanceHaptic(40);
+  advanceHaptic(80);
+  advanceHaptic(40);
+  advanceHaptic(100);
+  const bool dropExpected[] = {true, false, true, false, true, false};
+  return expectHapticStates(dropExpected, 6);
 }
 
 studio::ble::Advertisement simulatedLightAdvertisement(
@@ -557,7 +584,7 @@ int main() {
   ui::handleShortPress();
   pump(20);
   if (studio::simSharkState().runStateCode != shark::kRunStop) {
-    std::fprintf(stderr, "Hardware trigger did not stop Shark\n");
+    std::fprintf(stderr, "Hardware trigger did not stop Shark motion\n");
     return 1;
   }
   shark_ui::simShowKeypoints();
@@ -1471,6 +1498,28 @@ int main() {
   if (!capture("26_scenes_armed")) {
     return 1;
   }
+  ui::simSetCutGuard(true);
+  scene_ui::simClickStopButton();
+  pump(20);
+  if (studio::scenes().progress().phase != studio::ScenePhase::IdleArmed) {
+    std::fprintf(stderr, "Cut guard did not block first Stop tap\n");
+    return 1;
+  }
+  if (!capture("26b_scenes_cut_guard")) {
+    return 1;
+  }
+  ui::handleLongPressToHome();
+  pump(20);
+  if (!scene_ui::simRecordingGuardVisible() ||
+      studio::scenes().progress().phase != studio::ScenePhase::IdleArmed) {
+    std::fprintf(stderr, "Long press Home bypassed recording guard\n");
+    return 1;
+  }
+  if (!capture("26c_scenes_recording_guard")) {
+    return 1;
+  }
+  scene_ui::simDismissRecordingGuard();
+  ui::simSetCutGuard(false);
   ui::handleShortPress();
   if (studio::scenes().progress().phase != studio::ScenePhase::RunningStop) {
     std::fprintf(stderr, "Hardware trigger did not stop Press Record sequence\n");
@@ -1553,6 +1602,39 @@ int main() {
     std::fprintf(stderr,
                  "Delete did not cancel preparation and remove sequence\n");
     return 1;
+  }
+  // Visual check: 8-target 4x2 compact chip grid + Quick Roll Home tile.
+  studio::SceneId gridSceneId = studio::kInvalidSceneId;
+  if (studio::scenes().add("Full Studio 8", gridSceneId) ==
+      studio::SceneRegistryStatus::Ok) {
+    studio::SceneRecord gridRec = *studio::scenes().find(gridSceneId);
+    const studio::InstanceId gridTargets[8] = {
+        tascamId, canonId, pano60Id, pano120Id,
+        ace25Id, zhiyunId, haLight, haInputBoolean};
+    for (uint8_t i = 0; i < 8; ++i) {
+      gridRec.startSteps[gridRec.startCount++] = studio::makeActionStep(
+          gridTargets[i],
+          i < 2 ? studio::CommandType::RecordStart
+                : studio::CommandType::TurnOn);
+    }
+    studio::generateStopSteps(gridRec);
+    studio::scenes().replace(gridRec);
+    scene_ui::simShowRun(gridSceneId);
+    pump(200);
+    if (!capture("26a_scenes_8chip_grid")) {
+      return 1;
+    }
+    scene_ui::hide();
+    ui::showHome();
+    if (!capture("01b_home_quick_roll")) {
+      return 1;
+    }
+    ui::showBootNotice("Panel recovered from\nbrownout. Verify gear.");
+    if (!capture("01c_boot_notice")) {
+      return 1;
+    }
+    ui::showBootNotice(nullptr);
+    studio::scenes().remove(gridSceneId);
   }
   scene_ui::hide();
   ui::showHome();
@@ -1637,6 +1719,11 @@ int main() {
     return 1;
   }
   ui::showHome();
+  ui::simShowPortalConfirmation();
+  if (!capture("30c_portal_confirm")) {
+    return 1;
+  }
+  ui::simDismissPortalConfirmation();
 
   ui::showSettings();
   if (!capture("31_settings")) return 1;
@@ -1760,6 +1847,9 @@ int main() {
   ui::showHome();
 
   ui::showDevices();
+  ui::simShowManage(canonTriggerId);
+  ui::simRequestManagedForget();
+  if (!capture("32a_device_forget_confirm")) return 1;
   ui::simShowManage(canonTriggerId);
   ui::simRequestManagedRemove();
   if (studio::devices().find(canonTriggerId) == nullptr) {

@@ -147,9 +147,10 @@ void TascamX8Client::loop() {
     }
   }
   if (state_.link == Link::Connecting &&
-      sessionByte_ == kSessionOpenResponse) {
-    sessionByte_ = 0;
+      sessionByte_.load(std::memory_order_acquire) == kSessionOpenResponse) {
+    sessionByte_.store(0, std::memory_order_release);
     sessionOpening_ = false;
+    keepaliveMisses_ = 0;
     // LinkState and protocol readiness are independent. The transport write
     // helper requires the physical link state, but the sequence remains gated
     // by BleCentral::protocolReady until this initialization write succeeds.
@@ -205,10 +206,21 @@ void TascamX8Client::loop() {
   }
   if (connected() && static_cast<int32_t>(now - keepaliveAtMs_) >= 0) {
     const uint8_t value = kSessionKeepalive;
-    if (sessionChar_ == nullptr ||
-        !sessionChar_->writeValue(&value, 1, true)) {
+    if (sessionChar_ == nullptr) {
       studio::ble::bleCentral().markProtocolFailed(linkHandle_);
+    } else if (!sessionChar_->writeValue(&value, 1, true)) {
+      ++keepaliveMisses_;
+      TASCAM_LOG.printf("tascam keepalive_miss=%u\n",
+                        static_cast<unsigned>(keepaliveMisses_));
+      if (keepaliveMisses_ >= 2) {
+        studio::ble::bleCentral().markProtocolFailed(linkHandle_);
+      } else {
+        // Tolerate one missed keepalive before tearing down a live recording
+        // session and retry sooner.
+        keepaliveAtMs_ = now + 2000;
+      }
     } else {
+      keepaliveMisses_ = 0;
       keepaliveAtMs_ = now + kSessionKeepaliveMs;
     }
   }
@@ -222,6 +234,18 @@ void TascamX8Client::startScan() {
   state_.hasSavedDevice = false;
   resetTransientState(state_);
   beginScan();
+}
+
+void TascamX8Client::retry() {
+  if (!begin()) return;
+  connectRequested_ = true;
+  teardownConnection();
+  resetTransientState(state_);
+  if (haveTarget_ && targetAddr_[0] != '\0') {
+    beginConnect();
+  } else {
+    beginScan();
+  }
 }
 
 void TascamX8Client::forgetDevice() {
@@ -328,7 +352,8 @@ bool TascamX8Client::completeConnect() {
       millis() - studio::ble::bleCentral().timingStartedAt(linkHandle_), "ok");
 
   scanner_.reset();
-  sessionByte_ = 0;
+  sessionByte_.store(0, std::memory_order_release);
+  keepaliveMisses_ = 0;
   const uint8_t open = kSessionOpen;
   if (!sessionChar_->writeValue(&open, 1, true)) {
     return false;
@@ -345,9 +370,10 @@ void TascamX8Client::teardownConnection() {
   studio::ble::bleCentral().disconnect(linkHandle_);
   setupPending_ = false;
   sessionOpening_ = false;
+  keepaliveMisses_ = 0;
   dataChar_ = nullptr;
   sessionChar_ = nullptr;
-  sessionByte_ = 0;
+  sessionByte_.store(0, std::memory_order_release);
 }
 
 void TascamX8Client::handleDisconnect() {
@@ -357,7 +383,8 @@ void TascamX8Client::handleDisconnect() {
   stopRequested_ = false;
   setupPending_ = false;
   sessionOpening_ = false;
-  sessionByte_ = 0;
+  keepaliveMisses_ = 0;
+  sessionByte_.store(0, std::memory_order_release);
   scanner_.reset();
   resetTransientState(state_);
   state_.link = Link::Disconnected;
@@ -403,12 +430,15 @@ void TascamX8Client::onBleAdvertisement(
                                  targetAddrType_)) {
     return;
   }
-  std::strncpy(targetAddr_, advertisement.address.value,
-               sizeof(targetAddr_) - 1);
-  targetAddrType_ = advertisement.address.type;
+  if (!haveTarget_) {
+    std::strncpy(targetAddr_, advertisement.address.value,
+                 sizeof(targetAddr_) - 1);
+    targetAddr_[sizeof(targetAddr_) - 1] = '\0';
+    targetAddrType_ = advertisement.address.type;
+    haveTarget_ = true;
+  }
   studio::ble::advertisementName(advertisement, targetName_,
                                  sizeof(targetName_));
-  haveTarget_ = true;
   state_.link = Link::Connecting;
   studio::ble::bleCentral().selectAdvertisement(linkHandle_, advertisement);
 }
@@ -449,7 +479,7 @@ void TascamX8Client::onDataBytes(const uint8_t* data, size_t len) {
 }
 
 void TascamX8Client::onSessionByte(uint8_t value) {
-  sessionByte_ = value;
+  sessionByte_.store(value, std::memory_order_release);
 }
 
 }  // namespace tascam_x8

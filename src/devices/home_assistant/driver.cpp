@@ -60,17 +60,22 @@ bool HomeAssistantDriver::lightControlState(InstanceId instanceId,
   const home_assistant::EntityState* state =
       client_ != nullptr ? client_->entityState(instanceId) : nullptr;
   if (state == nullptr) return false;
-  out.available = state->available;
+  out.available = state->available && !state->authFailed;
   out.supportsPower = true;
   out.on = state->on;
   out.stateKnown = state->stateKnown;
   out.commandPending = state->commandPending;
-  out.commandFailed = state->commandAttempted &&
-                      state->lastCommand != CommandStatus::Succeeded &&
-                      state->lastCommand != CommandStatus::Queued;
+  out.commandFailed = state->authFailed ||
+                      (state->commandAttempted &&
+                       state->lastCommand != CommandStatus::Succeeded &&
+                       state->lastCommand != CommandStatus::Queued);
   out.quality = state->stateKnown ? StateQuality::Confirmed : StateQuality::Unknown;
-  std::strncpy(out.status, state->available ? state->stateText : "Unavailable",
+  std::strncpy(out.status,
+               state->authFailed ? "Auth invalid"
+                                 : (state->available ? state->stateText
+                                                     : "Unavailable"),
                sizeof(out.status) - 1);
+  out.status[sizeof(out.status) - 1] = '\0';
   return true;
 }
 

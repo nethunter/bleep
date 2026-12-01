@@ -6,6 +6,8 @@ namespace studio {
 namespace {
 
 constexpr size_t kSlotStride = 0x1000;
+constexpr size_t kSlotCount = 2;
+constexpr size_t kUsedJournalBytes = kSlotCount * kSlotStride;
 constexpr char kPartitionLabel[] = "rec_state";
 
 const esp_partition_t* partition() {
@@ -34,8 +36,10 @@ bool PartitionRecoveryJournalBackend::writeSlot(uint8_t slot, const uint8_t* sou
 
 bool PartitionRecoveryJournalBackend::erase() {
   const esp_partition_t* target = partition();
-  return target != nullptr &&
-      esp_partition_erase_range(target, 0, target->size) == ESP_OK;
+  // RecoveryJournal only ever occupies the two 4 KiB ping-pong slots; erasing
+  // only 8 KiB instead of the full 64 KiB partition cuts SPI flash stall 8x.
+  return target != nullptr && target->size >= kUsedJournalBytes &&
+      esp_partition_erase_range(target, 0, kUsedJournalBytes) == ESP_OK;
 }
 
 }  // namespace studio

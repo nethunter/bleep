@@ -4,7 +4,15 @@
 
 namespace haptic_feedback {
 
-enum class Pattern : uint8_t { Press, Connected, Back, Error };
+enum class Pattern : uint8_t {
+  Press,
+  Connected,
+  Back,
+  Rolling,
+  Stopped,
+  Error,
+  DropAlert,
+};
 
 using OutputFn = void (*)(bool enabled);
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -28,6 +29,7 @@ class TascamX8Client : public studio::ble::BleCentralDelegate {
   bool protocolReady() const;
 
   void startScan();
+  void retry();
   void forgetDevice();
   bool startRecording();
   bool stopRecording();
@@ -68,7 +70,8 @@ class TascamX8Client : public studio::ble::BleCentralDelegate {
   bool stopRequested_ = false;
   bool setupPending_ = false;
   bool sessionOpening_ = false;
-  volatile uint8_t sessionByte_ = 0;
+  std::atomic<uint8_t> sessionByte_{0};
+  uint8_t keepaliveMisses_ = 0;
 
   char targetAddr_[20] = "";
   uint8_t targetAddrType_ = 0;

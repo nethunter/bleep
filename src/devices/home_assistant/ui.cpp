@@ -142,7 +142,10 @@ void refresh() {
   lv_label_set_text(title,
                     record != nullptr ? record->displayName : "HA Entity");
   lv_label_set_text(entity, record != nullptr ? record->homeAssistantEntityId : "");
-  if (runtime.link == studio::LinkState::Connecting) {
+  if (state != nullptr && state->authFailed) {
+    lv_label_set_text(status, "AUTH INVALID");
+    lv_obj_set_style_text_color(status, lv_color_hex(kDanger), 0);
+  } else if (runtime.link == studio::LinkState::Connecting) {
     lv_label_set_text(status, "CONNECTING");
     lv_obj_set_style_text_color(status, lv_color_hex(kAccent), 0);
   } else if (runtime.link != studio::LinkState::Connected || state == nullptr) {

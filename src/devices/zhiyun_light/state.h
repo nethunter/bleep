@@ -52,5 +52,9 @@ using MolusState = ZhiyunLightState;
 bool validCctCommand(int kelvin, int brightness, int tintPermille);
 bool validRgbCommand(int rgb, int brightness);
 void rgbToHsv(uint32_t rgb, uint16_t& hue, uint8_t& saturation);
+uint32_t hsvToRgb(uint16_t hue, uint8_t saturation);
+bool detectBrightnessLimit(float requested, float actual,
+                           float& previousReadback, bool& limited,
+                           uint8_t& maxBrightness);
 
 }  // namespace zhiyun_light

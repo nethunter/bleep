@@ -66,5 +66,8 @@ bool requestPeripheralAdvertising(
     const void* owner, const PeripheralAdvertisement& advertisement,
     uint32_t nowMs);
 void releasePeripheralAdvertising(const void* owner, uint32_t nowMs);
+// Clears cached advertising/connection ownership state after full NimBLE
+// teardown (NimBLEDevice::deinit(true)).
+void resetPeripheralDispatcher();
 
 }  // namespace studio::ble

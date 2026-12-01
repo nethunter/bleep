@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 #include "core/home_assistant_config.h"
 
@@ -59,12 +60,14 @@ class WifiConfigurationService {
 
  private:
   Snapshot snapshot_;
-  Network networks_[kMaximumNetworks] = {};
+  std::unique_ptr<Network[]> networks_;
   char pendingPassword_[studio::kWifiPasswordCapacity] = "";
   uint32_t stateStarted_ = 0;
   Status afterStop_ = Status::Idle;
   char afterStopMessage_[64] = "Ready";
 
+  bool ensureScanBuffer();
+  void releaseScanBuffer();
   void refreshSaved();
   void setStatus(Status status, const char* message);
   void beginStop(Status finalStatus, const char* message);

@@ -96,6 +96,13 @@ class AputureLightRuntime : public studio::ble::BleCentralDelegate,
     uint8_t bytes[80] = {};
     uint8_t length = 0;
   };
+  struct OutboundProxyPdu {
+    uint8_t bytes[70] = {};
+    uint8_t length = 0;
+  };
+  static constexpr size_t kNotifyQueueDepth = 16;
+  static constexpr size_t kProxyTxQueueDepth = 12;
+  static constexpr uint32_t kProxyTxIntervalMs = 30;
 
   Session* sessionFor(studio::InstanceId instanceId);
   const Session* sessionFor(studio::InstanceId instanceId) const;
@@ -112,11 +119,18 @@ class AputureLightRuntime : public studio::ble::BleCentralDelegate,
                   size_t length);
   bool sendAccessTo(uint16_t destination, const uint8_t* access,
                     size_t length);
+  bool enqueueProxyPdu(const uint8_t* proxy, size_t proxyLength);
+  void pumpProxyTx(uint32_t now);
+  void clearProxyTxQueue();
   uint16_t controlGroupFor(studio::InstanceId instanceId) const;
   void fail(Session& session, const char* error);
   void updateSharedReady();
   studio::InstanceId preferredGatewayInstance() const;
   bool gatewayRequiresZhiyunControl() const;
+  bool currentProxySatisfiesActive() const;
+  bool registerProxyUser(studio::InstanceId instanceId);
+  void unregisterProxyUser(studio::InstanceId instanceId);
+  void switchGatewayTo(studio::InstanceId preferred);
   bool hasActiveUsers() const;
   bool isKnownGatewayAddress(const char* address) const;
   void returnToOnboardingPicker(const char* error = nullptr);
@@ -128,6 +142,7 @@ class AputureLightRuntime : public studio::ble::BleCentralDelegate,
   studio::InstanceId linkInstance_ = studio::kInvalidInstanceId;
   bool provisioningLink_ = false;
   bool connected_ = false;
+  bool connectedPeerIsZhiyun_ = false;
   uint8_t configStep_ = 0;
   uint8_t configRetryCount_ = 0;
   bool configAwaitingStatus_ = false;
@@ -142,9 +157,12 @@ class AputureLightRuntime : public studio::ble::BleCentralDelegate,
   uint32_t lastLoopMs_ = 0xffffffffu;
   uint32_t gatewayGeneration_ = 0;
   NimBLERemoteCharacteristic* dataIn_ = nullptr;
-  Notification notifications_[8] = {};
-  uint8_t notifyHead_ = 0;
-  uint8_t notifyTail_ = 0;
+  void* notifyQueue_ = nullptr;
+  OutboundProxyPdu proxyTxQueue_[kProxyTxQueueDepth] = {};
+  uint8_t proxyTxHead_ = 0;
+  uint8_t proxyTxTail_ = 0;
+  uint8_t proxyTxCount_ = 0;
+  uint32_t lastProxyTxMs_ = 0;
   char provisioningAddress_[studio::kBleAddressCapacity] = "";
   uint8_t provisioningAddressType_ = 0;
   char provisioningName_[studio::kBleNameCapacity] = "";

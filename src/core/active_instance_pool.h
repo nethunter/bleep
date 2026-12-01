@@ -12,8 +12,10 @@ class ActiveInstancePool {
     InstanceId instanceId = kInvalidInstanceId;
     uint8_t owners = 0;
     bool retained = false;
+    bool dropGraceActive = false;
     uint32_t lastUsed = 0;
     uint32_t pendingRequestId = 0;
+    uint32_t disconnectedSinceMs = 0;
   };
 
   Slot* find(InstanceId instanceId);

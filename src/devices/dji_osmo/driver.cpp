@@ -21,10 +21,15 @@ bool DjiOsmoDriver::activate(const DeviceRecord& record) {
     session = new (std::nothrow) Session;
     if (session == nullptr) return false;
     session->instanceId = record.instanceId;
-    session->client.activate(record.bleAddress, record.bleAddressType,
-                             record.bleName[0] ? record.bleName : record.displayName,
-                             record.paired, 0xB1EE0000UL | (record.instanceId & 0xffff),
-                             static_cast<uint32_t>(slot + 1));
+    if (!session->client.activate(
+            record.bleAddress, record.bleAddressType,
+            record.bleName[0] ? record.bleName : record.displayName,
+            record.paired, 0xB1EE0000UL | (record.instanceId & 0xffff),
+            record.instanceId)) {
+      delete session;
+      session = nullptr;
+      return false;
+    }
     return true;
   }
   return false;
@@ -38,7 +43,7 @@ void DjiOsmoDriver::loop() { for (Session* session : sessions_) if (session != n
 CommandStatus DjiOsmoDriver::dispatch(const DeviceCommand& command) {
   Session* session = sessionFor(command.instanceId); if (session == nullptr) return CommandStatus::Unavailable;
   switch (command.type) {
-    case CommandType::Connect: session->client.startScan(); return CommandStatus::Succeeded;
+    case CommandType::Connect: session->client.retry(); return CommandStatus::Succeeded;
     case CommandType::ForgetPairing: session->client.forgetDevice(); return CommandStatus::Succeeded;
     case CommandType::RecordStart: return session->client.setRecording(true) ? CommandStatus::Succeeded : CommandStatus::Unavailable;
     case CommandType::RecordStop: return session->client.setRecording(false) ? CommandStatus::Succeeded : CommandStatus::Unavailable;

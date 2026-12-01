@@ -4,6 +4,20 @@
 
 namespace studio {
 
+BleSlotKey sceneTargetBleSlotKey(const DeviceRecord& record) {
+  switch (record.driverId) {
+    case DriverId::Unknown:
+    case DriverId::HomeAssistant:
+    case DriverId::SonyCamera:
+      return {};
+    case DriverId::AputureLight:
+    case DriverId::ZhiyunLight:
+      return {DriverId::PanelOwnedMesh, 1};
+    default:
+      return {record.driverId, record.instanceId};
+  }
+}
+
 SceneValidationStatus SceneValidator::validate(const SceneRecord& record) const {
   if (record.name[0] == '\0') return SceneValidationStatus::InvalidName;
   if (record.startCount == 0 && record.stopCount == 0) {
@@ -16,6 +30,8 @@ SceneValidationStatus SceneValidator::validate(const SceneRecord& record) const 
 
   InstanceId targets[CONFIG_MAX_ACTIVE_INSTANCES] = {};
   uint8_t targetCount = 0;
+  BleSlotKey bleSlots[CONFIG_MAX_ACTIVE_LINKS] = {};
+  uint8_t bleSlotCount = 0;
   const SceneStep* lists[] = {record.startSteps, record.stopSteps};
   const uint8_t counts[] = {record.startCount, record.stopCount};
   for (size_t list = 0; list < 2; ++list) {
@@ -54,6 +70,19 @@ SceneValidationStatus SceneValidator::validate(const SceneRecord& record) const 
           return SceneValidationStatus::TooManyTargets;
         }
         targets[targetCount++] = step.targetId;
+        const BleSlotKey slot = sceneTargetBleSlotKey(*device);
+        if (slot.valid()) {
+          bool slotKnown = false;
+          for (uint8_t s = 0; s < bleSlotCount; ++s) {
+            slotKnown = slotKnown || bleSlots[s] == slot;
+          }
+          if (!slotKnown) {
+            if (bleSlotCount >= CONFIG_MAX_ACTIVE_LINKS) {
+              return SceneValidationStatus::TooManyBleLinks;
+            }
+            bleSlots[bleSlotCount++] = slot;
+          }
+        }
       }
     }
   }

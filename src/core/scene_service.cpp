@@ -53,7 +53,7 @@ SceneRegistryStatus SceneService::add(const char* name, SceneId& outId) {
   if (status == SceneRegistryStatus::Ok && !save()) {
     registry_.swap(previous);
     outId = kInvalidSceneId;
-    return SceneRegistryStatus::Invalid;
+    return SceneRegistryStatus::StorageFull;
   }
   return status;
 }
@@ -87,10 +87,15 @@ SceneRegistryStatus SceneService::duplicate(SceneId sourceId, const char* name,
     generateStopSteps(copy);
   }
   status = registry_.replace(copy);
-  if (status != SceneRegistryStatus::Ok || !save()) {
+  if (status != SceneRegistryStatus::Ok) {
     registry_.swap(previous);
     outId = kInvalidSceneId;
-    return SceneRegistryStatus::Invalid;
+    return status;
+  }
+  if (!save()) {
+    registry_.swap(previous);
+    outId = kInvalidSceneId;
+    return SceneRegistryStatus::StorageFull;
   }
   return SceneRegistryStatus::Ok;
 }
@@ -104,7 +109,7 @@ SceneRegistryStatus SceneService::remove(SceneId sceneId) {
   const SceneRegistryStatus status = registry_.remove(sceneId);
   if (status == SceneRegistryStatus::Ok && !save()) {
     registry_.swap(previous);
-    return SceneRegistryStatus::Invalid;
+    return SceneRegistryStatus::StorageFull;
   }
   return status;
 }
@@ -115,7 +120,7 @@ SceneRegistryStatus SceneService::rename(SceneId sceneId, const char* name) {
   const SceneRegistryStatus status = registry_.rename(sceneId, name);
   if (status == SceneRegistryStatus::Ok && !save()) {
     registry_.swap(previous);
-    return SceneRegistryStatus::Invalid;
+    return SceneRegistryStatus::StorageFull;
   }
   return status;
 }
@@ -126,7 +131,7 @@ SceneRegistryStatus SceneService::setEnabled(SceneId sceneId, bool enabled) {
   const SceneRegistryStatus status = registry_.setEnabled(sceneId, enabled);
   if (status == SceneRegistryStatus::Ok && !save()) {
     registry_.swap(previous);
-    return SceneRegistryStatus::Invalid;
+    return SceneRegistryStatus::StorageFull;
   }
   return status;
 }
@@ -144,7 +149,7 @@ SceneRegistryStatus SceneService::replace(const SceneRecord& record) {
   const SceneRegistryStatus status = registry_.replace(normalized);
   if (status == SceneRegistryStatus::Ok && !save()) {
     registry_.swap(previous);
-    return SceneRegistryStatus::Invalid;
+    return SceneRegistryStatus::StorageFull;
   }
   if (status == SceneRegistryStatus::Ok) {
     runner_.refreshPrepared(normalized.sceneId);
@@ -196,9 +201,13 @@ SceneRegistryStatus SceneService::removeStep(SceneId sceneId, bool startList,
   SceneRegistry previous = registry_;
   if (!previous.healthy()) return SceneRegistryStatus::Full;
   const SceneRegistryStatus status = registry_.replace(updated);
-  if (status != SceneRegistryStatus::Ok || !save()) {
+  if (status != SceneRegistryStatus::Ok) {
     registry_.swap(previous);
-    return SceneRegistryStatus::Invalid;
+    return status;
+  }
+  if (!save()) {
+    registry_.swap(previous);
+    return SceneRegistryStatus::StorageFull;
   }
   if (runner_.validate(updated) == SceneValidationStatus::Ok) {
     runner_.refreshPrepared(sceneId);
@@ -276,9 +285,10 @@ bool SceneService::seedPressRecord(SceneId& outId) {
     return false;
   }
   record->startCount = 3;
-  record->startSteps[0] = makeActionStep(cameraId, CommandType::RecordStart);
+  // Audio rolls first on Start and cuts last on Generated Stop.
+  record->startSteps[0] = makeActionStep(recorderId, CommandType::RecordStart);
   record->startSteps[1] = makeWaitStep(500);
-  record->startSteps[2] = makeActionStep(recorderId, CommandType::RecordStart);
+  record->startSteps[2] = makeActionStep(cameraId, CommandType::RecordStart);
   record->stopMode = SceneStopMode::Generated;
   generateStopSteps(*record);
   if (!save()) {
@@ -294,6 +304,10 @@ SceneRunStatus SceneService::prepare(SceneId sceneId) {
 }
 
 SceneRunStatus SceneService::start(SceneId sceneId) { return runner_.start(sceneId); }
+
+SceneRunStatus SceneService::retryFailedStart() {
+  return runner_.retryFailedStart();
+}
 
 SceneRunStatus SceneService::stop() { return runner_.stop(); }
 

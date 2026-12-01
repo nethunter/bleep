@@ -650,20 +650,20 @@ void test_admin_mutations_roll_back_when_persistence_fails() {
   sceneBackend.failWrites = true;
   studio::SceneId copyId = studio::kInvalidSceneId;
   TEST_ASSERT_EQUAL_INT(
-      static_cast<int>(studio::SceneRegistryStatus::Invalid),
+      static_cast<int>(studio::SceneRegistryStatus::StorageFull),
       static_cast<int>(scenes.duplicate(sceneId, "Take copy", copyId)));
   TEST_ASSERT_EQUAL(studio::kInvalidSceneId, copyId);
   TEST_ASSERT_EQUAL_UINT32(1, scenes.count());
   TEST_ASSERT_EQUAL_INT(
-      static_cast<int>(studio::SceneRegistryStatus::Invalid),
+      static_cast<int>(studio::SceneRegistryStatus::StorageFull),
       static_cast<int>(scenes.rename(sceneId, "Changed")));
   TEST_ASSERT_EQUAL_STRING("Take", scenes.find(sceneId)->name);
   TEST_ASSERT_EQUAL_INT(
-      static_cast<int>(studio::SceneRegistryStatus::Invalid),
+      static_cast<int>(studio::SceneRegistryStatus::StorageFull),
       static_cast<int>(scenes.setEnabled(sceneId, false)));
   TEST_ASSERT_TRUE(scenes.find(sceneId)->enabled);
   TEST_ASSERT_EQUAL_INT(
-      static_cast<int>(studio::SceneRegistryStatus::Invalid),
+      static_cast<int>(studio::SceneRegistryStatus::StorageFull),
       static_cast<int>(scenes.remove(sceneId)));
   TEST_ASSERT_NOT_NULL(scenes.find(sceneId));
 }
@@ -779,9 +779,16 @@ void test_manager_retains_ready_sessions_and_evicts_safe_lru() {
   FakeDriver canonDriver(studio::DriverId::CanonBle);
   FakeDriver tascamDriver(studio::DriverId::TascamX8);
   FakeDriver homeAssistantDriver(studio::DriverId::HomeAssistant);
-  studio::DeviceDriver* drivers[] = {&sharkDriver, &canonDriver, &tascamDriver,
-                                     &homeAssistantDriver};
-  studio::DeviceManager manager(backend, drivers, 4);
+  FakeDriver aputureDriver(studio::DriverId::AputureLight);
+  FakeDriver zhiyunDriver(studio::DriverId::ZhiyunLight);
+  aputureDriver.sharedBleGroup = 1;
+  aputureDriver.sharedBleFamily = studio::DriverId::PanelOwnedMesh;
+  zhiyunDriver.sharedBleGroup = 1;
+  zhiyunDriver.sharedBleFamily = studio::DriverId::PanelOwnedMesh;
+  studio::DeviceDriver* drivers[] = {
+      &sharkDriver,         &canonDriver,   &tascamDriver,
+      &homeAssistantDriver, &aputureDriver, &zhiyunDriver};
+  studio::DeviceManager manager(backend, drivers, 6);
   TEST_ASSERT_TRUE(manager.begin());
   studio::InstanceId sharkId = studio::kInvalidInstanceId;
   TEST_ASSERT_EQUAL_INT(
@@ -820,7 +827,7 @@ void test_manager_retains_ready_sessions_and_evicts_safe_lru() {
     manager.release(id, studio::ConnectionOwner::Foreground);
     TEST_ASSERT_TRUE(manager.isRetained(id));
   }
-  TEST_ASSERT_EQUAL_UINT32(CONFIG_MAX_ACTIVE_INSTANCES, manager.activeCount());
+  TEST_ASSERT_EQUAL_UINT32(8, manager.activeCount());
   TEST_ASSERT_EQUAL_UINT32(CONFIG_MAX_ACTIVE_LINKS, manager.bleSlotCount());
 
   // The oldest retained-idle session is evicted for a fifth device, while
@@ -855,6 +862,30 @@ void test_manager_retains_ready_sessions_and_evicts_safe_lru() {
   TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::CommandStatus::Succeeded),
                         static_cast<int>(manager.disconnect(tascamId, true)));
   TEST_ASSERT_FALSE(manager.isActive(tascamId));
+
+  // Fill all CONFIG_MAX_ACTIVE_INSTANCES (12) logical slots while staying
+  // within CONFIG_MAX_ACTIVE_LINKS (4) physical BLE slots by adding 5 shared-
+  // mesh lights on the single PanelOwnedMesh slot alongside the 3 active BLE
+  // devices and 4 Home Assistant entities.
+  studio::InstanceId meshIds[5] = {};
+  for (size_t i = 0; i < 4; ++i) {
+    TEST_ASSERT_EQUAL_INT(
+        static_cast<int>(studio::RegistryStatus::Ok),
+        static_cast<int>(
+            manager.add(studio::DriverId::AputureLight, "Key Light", meshIds[i])));
+  }
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(
+          manager.add(studio::DriverId::ZhiyunLight, "Fill Light", meshIds[4])));
+  for (studio::InstanceId id : meshIds) {
+    TEST_ASSERT_TRUE(manager.acquire(id, studio::ConnectionOwner::Foreground));
+    manager.loop();
+    manager.release(id, studio::ConnectionOwner::Foreground);
+    TEST_ASSERT_TRUE(manager.isRetained(id));
+  }
+  TEST_ASSERT_EQUAL_UINT32(CONFIG_MAX_ACTIVE_INSTANCES, manager.activeCount());
+  TEST_ASSERT_EQUAL_UINT32(CONFIG_MAX_ACTIVE_LINKS, manager.bleSlotCount());
 }
 
 void test_manager_counts_shared_mesh_as_one_ble_slot() {
@@ -1306,14 +1337,19 @@ void test_press_record_start_and_generated_stop() {
   const studio::SceneRecord* seeded = scenes.find(sceneId);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneStopMode::Generated),
                         static_cast<int>(seeded->stopMode));
+  TEST_ASSERT_EQUAL_UINT8(3, seeded->startCount);
+  TEST_ASSERT_EQUAL_UINT32(tascamId, seeded->startSteps[0].targetId);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneStepType::Wait),
+                        static_cast<int>(seeded->startSteps[1].type));
+  TEST_ASSERT_EQUAL_UINT32(canonId, seeded->startSteps[2].targetId);
   TEST_ASSERT_EQUAL_UINT8(3, seeded->stopCount);
-  TEST_ASSERT_EQUAL_UINT32(tascamId, seeded->stopSteps[0].targetId);
+  TEST_ASSERT_EQUAL_UINT32(canonId, seeded->stopSteps[0].targetId);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::CommandType::RecordStop),
                         static_cast<int>(seeded->stopSteps[0].command));
   TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneStepType::Wait),
                         static_cast<int>(seeded->stopSteps[1].type));
   TEST_ASSERT_EQUAL_UINT32(500, seeded->stopSteps[1].waitMs);
-  TEST_ASSERT_EQUAL_UINT32(canonId, seeded->stopSteps[2].targetId);
+  TEST_ASSERT_EQUAL_UINT32(tascamId, seeded->stopSteps[2].targetId);
   TEST_ASSERT_EQUAL_INT(
       static_cast<int>(studio::SceneValidationStatus::Ok),
       static_cast<int>(scenes.validate(sceneId)));
@@ -1887,5 +1923,688 @@ void test_scene_acquires_recorders_before_cameras() {
                         static_cast<int>(scenes.prepare(sceneId)));
   TEST_ASSERT_EQUAL_INT(1, recorderDriver.firstActivationOrder);
   TEST_ASSERT_EQUAL_INT(2, cameraDriver.firstActivationOrder);
+  scenes.cancel();
+}
+
+void test_best_effort_stop_continues_across_failures_and_skips_unstarted_blind_toggles() {
+  studio::SceneRunner::clearJournal();
+  MemoryBackend deviceBackend;
+  MemoryBackend sceneBackend;
+  FakeDriver recorderDriver(studio::DriverId::TascamX8);
+  FakeDriver canonDriver(studio::DriverId::CanonBle);
+  FakeDriver triggerDriver(studio::DriverId::CanonTrigger);
+  studio::DeviceDriver* drivers[] = {&recorderDriver, &canonDriver,
+                                     &triggerDriver};
+  studio::DeviceManager devices(deviceBackend, drivers, 3);
+  TEST_ASSERT_TRUE(devices.begin());
+
+  studio::InstanceId recId = studio::kInvalidInstanceId;
+  studio::InstanceId camId = studio::kInvalidInstanceId;
+  studio::InstanceId trigId = studio::kInvalidInstanceId;
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(devices.add(studio::DriverId::TascamX8, "X8", recId)));
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(devices.add(studio::DriverId::CanonBle, "R6", camId)));
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(
+          devices.add(studio::DriverId::CanonTrigger, "BR-E1", trigId)));
+
+  studio::SceneService scenes(sceneBackend, devices);
+  TEST_ASSERT_TRUE(scenes.begin());
+  studio::SceneId sceneId = studio::kInvalidSceneId;
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::SceneRegistryStatus::Ok),
+      static_cast<int>(scenes.add("Multi", sceneId)));
+  studio::SceneRecord record = *scenes.find(sceneId);
+  // Separated by Waits so step 0 succeeds before step 2 fails.
+  record.startCount = 5;
+  record.startSteps[0] =
+      studio::makeActionStep(recId, studio::CommandType::RecordStart);
+  record.startSteps[1] = studio::makeWaitStep(10);
+  record.startSteps[2] =
+      studio::makeActionStep(camId, studio::CommandType::RecordStart);
+  record.startSteps[3] = studio::makeWaitStep(10);
+  record.startSteps[4] =
+      studio::makeActionStep(trigId, studio::CommandType::RecordTrigger);
+  record.stopMode = studio::SceneStopMode::Generated;
+  studio::generateStopSteps(record);
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::SceneRegistryStatus::Ok),
+      static_cast<int>(scenes.replace(record)));
+
+  // Part A: Fail Start at step 2 (R6) before step 4 (BR-E1 blind toggle) runs.
+  canonDriver.failCommand = studio::CommandType::RecordStart;
+  canonDriver.failCommandCount = 1;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRunStatus::Ok),
+                        static_cast<int>(scenes.start(sceneId)));
+  for (uint32_t t = 1; t < 100; ++t) {
+    devices.loop();
+    scenes.loop(t);
+  }
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ScenePhase::Failed),
+                        static_cast<int>(scenes.progress().phase));
+  TEST_ASSERT_BITS_HIGH(1u << 0, scenes.progress().startedStepMask);
+  TEST_ASSERT_BITS_HIGH(1u << 2, scenes.progress().failedStartStepMask);
+  TEST_ASSERT_BITS_LOW(1u << 4, scenes.progress().startedStepMask);
+  TEST_ASSERT_EQUAL_INT(0, triggerDriver.dispatchCount);
+
+  // Stopping after partial Start MUST skip unstarted blind toggle (BR-E1) and
+  // stop X8 cleanly.
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRunStatus::Ok),
+                        static_cast<int>(scenes.stop()));
+  for (uint32_t t = 100; t < 200; ++t) {
+    devices.loop();
+    scenes.loop(t);
+  }
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ScenePhase::Completed),
+                        static_cast<int>(scenes.progress().phase));
+  TEST_ASSERT_EQUAL_INT(0, triggerDriver.dispatchCount);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::CommandType::RecordStop),
+                        static_cast<int>(recorderDriver.lastCommand));
+
+  // Part B: Full Start succeeds -> R6 drops mid-take -> Best-effort Stop MUST
+  // still stop BR-E1 AND X8 despite R6 failing Stop!
+  recorderDriver.dispatchCount = 0;
+  canonDriver.dispatchCount = 0;
+  triggerDriver.dispatchCount = 0;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRunStatus::Ok),
+                        static_cast<int>(scenes.start(sceneId)));
+  for (uint32_t t = 200; t < 300; ++t) {
+    devices.loop();
+    scenes.loop(t);
+  }
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ScenePhase::IdleArmed),
+                        static_cast<int>(scenes.progress().phase));
+  TEST_ASSERT_EQUAL_INT(1, triggerDriver.dispatchCount);
+
+  // Verify RTC-noinit execution journal captured armed state.
+  studio::SceneExecutionJournal journal;
+  TEST_ASSERT_TRUE(studio::SceneService::readRecoveredJournal(journal));
+  TEST_ASSERT_EQUAL_UINT32(sceneId, journal.sceneId);
+  TEST_ASSERT_TRUE(journal.armed);
+  TEST_ASSERT_BITS_HIGH((1u << 0) | (1u << 2) | (1u << 4),
+                        journal.startedStepMask);
+
+  // Drop R6 while rolling: Stop step 0 (BR-E1) succeeds, Stop step 2 (R6) fails
+  // disconnected, Stop step 4 (X8) MUST STILL EXECUTE!
+  canonDriver.forceDisconnected = true;
+  recorderDriver.lastCommand = studio::CommandType::Refresh;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRunStatus::Ok),
+                        static_cast<int>(scenes.stop()));
+  for (uint32_t t = 300; t < 400; ++t) {
+    devices.loop();
+    scenes.loop(t);
+  }
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ScenePhase::Failed),
+                        static_cast<int>(scenes.progress().phase));
+  TEST_ASSERT_TRUE(scenes.progress().anyStopFailed);
+  TEST_ASSERT_BITS_HIGH(1u << 2, scenes.progress().failedStopStepMask);
+  TEST_ASSERT_BITS_LOW(1u << 0, scenes.progress().failedStopStepMask);
+  TEST_ASSERT_BITS_LOW(1u << 4, scenes.progress().failedStopStepMask);
+  TEST_ASSERT_EQUAL_INT(2, triggerDriver.dispatchCount);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::CommandType::RecordStop),
+                        static_cast<int>(recorderDriver.lastCommand));
+
+  // Reconnect R6 and press Stop again: BR-E1 already stopped on pass 1 so it
+  // MUST NOT be re-triggered, while R6 now stops cleanly -> Completed!
+  canonDriver.forceDisconnected = false;
+  canonDriver.lastCommand = studio::CommandType::Refresh;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRunStatus::Ok),
+                        static_cast<int>(scenes.stop()));
+  for (uint32_t t = 400; t < 500; ++t) {
+    devices.loop();
+    scenes.loop(t);
+  }
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ScenePhase::Completed),
+                        static_cast<int>(scenes.progress().phase));
+  TEST_ASSERT_FALSE(scenes.progress().anyStopFailed);
+  TEST_ASSERT_EQUAL_INT(2, triggerDriver.dispatchCount);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::CommandType::RecordStop),
+                        static_cast<int>(canonDriver.lastCommand));
+  TEST_ASSERT_FALSE(studio::SceneService::readRecoveredJournal(journal));
+  scenes.cancel();
+}
+
+void test_retry_failed_start_skips_already_started_blind_toggles() {
+  MemoryBackend deviceBackend;
+  MemoryBackend sceneBackend;
+  FakeDriver triggerDriver(studio::DriverId::CanonTrigger);
+  FakeDriver canonDriver(studio::DriverId::CanonBle);
+  studio::DeviceDriver* drivers[] = {&triggerDriver, &canonDriver};
+  studio::DeviceManager devices(deviceBackend, drivers, 2);
+  TEST_ASSERT_TRUE(devices.begin());
+
+  studio::InstanceId trigId = studio::kInvalidInstanceId;
+  studio::InstanceId camId = studio::kInvalidInstanceId;
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(
+          devices.add(studio::DriverId::CanonTrigger, "BR-E1", trigId)));
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(devices.add(studio::DriverId::CanonBle, "R6", camId)));
+
+  studio::SceneService scenes(sceneBackend, devices);
+  TEST_ASSERT_TRUE(scenes.begin());
+  studio::SceneId sceneId = studio::kInvalidSceneId;
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::SceneRegistryStatus::Ok),
+      static_cast<int>(scenes.add("Retry", sceneId)));
+  studio::SceneRecord record = *scenes.find(sceneId);
+  record.startCount = 3;
+  record.startSteps[0] =
+      studio::makeActionStep(trigId, studio::CommandType::RecordTrigger);
+  record.startSteps[1] = studio::makeWaitStep(50);
+  record.startSteps[2] =
+      studio::makeActionStep(camId, studio::CommandType::RecordStart);
+  record.stopMode = studio::SceneStopMode::Generated;
+  studio::generateStopSteps(record);
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::SceneRegistryStatus::Ok),
+      static_cast<int>(scenes.replace(record)));
+
+  canonDriver.failCommand = studio::CommandType::RecordStart;
+  canonDriver.failCommandCount = 1;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRunStatus::Ok),
+                        static_cast<int>(scenes.start(sceneId)));
+  for (uint32_t t = 1; t < 100; ++t) {
+    devices.loop();
+    scenes.loop(t);
+  }
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ScenePhase::Failed),
+                        static_cast<int>(scenes.progress().phase));
+  TEST_ASSERT_EQUAL_INT(1, triggerDriver.dispatchCount);
+  TEST_ASSERT_EQUAL_INT(1, canonDriver.dispatchCount);
+
+  // Calling start(sceneId) (or retryFailedStart()) from Failed with partial
+  // progress retries ONLY step 2 without re-triggering BR-E1!
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRunStatus::Ok),
+                        static_cast<int>(scenes.start(sceneId)));
+  for (uint32_t t = 100; t < 120; ++t) {
+    devices.loop();
+    scenes.loop(t);
+  }
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ScenePhase::IdleArmed),
+                        static_cast<int>(scenes.progress().phase));
+  TEST_ASSERT_EQUAL_INT(1, triggerDriver.dispatchCount);
+  TEST_ASSERT_EQUAL_INT(2, canonDriver.dispatchCount);
+  scenes.cancel();
+}
+
+void test_leading_wait_step_honored_on_start_stop_and_wraparound() {
+  MemoryBackend deviceBackend;
+  MemoryBackend sceneBackend;
+  FakeDriver canonDriver(studio::DriverId::CanonBle);
+  studio::DeviceDriver* drivers[] = {&canonDriver};
+  studio::DeviceManager devices(deviceBackend, drivers, 1);
+  TEST_ASSERT_TRUE(devices.begin());
+
+  studio::InstanceId camId = studio::kInvalidInstanceId;
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(devices.add(studio::DriverId::CanonBle, "R6", camId)));
+
+  studio::SceneService scenes(sceneBackend, devices);
+  TEST_ASSERT_TRUE(scenes.begin());
+  studio::SceneId sceneId = studio::kInvalidSceneId;
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::SceneRegistryStatus::Ok),
+      static_cast<int>(scenes.add("LeadWait", sceneId)));
+  studio::SceneRecord record = *scenes.find(sceneId);
+  // Leading wait on Start AND trailing wait (becomes leading wait on Stop!).
+  record.startCount = 3;
+  record.startSteps[0] = studio::makeWaitStep(500);
+  record.startSteps[1] =
+      studio::makeActionStep(camId, studio::CommandType::RecordStart);
+  record.startSteps[2] = studio::makeWaitStep(400);
+  record.stopMode = studio::SceneStopMode::Generated;
+  studio::generateStopSteps(record);
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::SceneRegistryStatus::Ok),
+      static_cast<int>(scenes.replace(record)));
+
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRunStatus::Ok),
+                        static_cast<int>(scenes.prepare(sceneId)));
+  scenes.loop(10000);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ScenePhase::Ready),
+                        static_cast<int>(scenes.progress().phase));
+
+  // Start from Ready at t = 10000: step 0 Wait(500) must NOT be skipped!
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRunStatus::Ok),
+                        static_cast<int>(scenes.start(sceneId)));
+  scenes.loop(10000);
+  devices.loop();
+  TEST_ASSERT_EQUAL_INT(0, canonDriver.dispatchCount);
+  scenes.loop(10499);
+  devices.loop();
+  TEST_ASSERT_EQUAL_INT(0, canonDriver.dispatchCount);
+  scenes.loop(10500);
+  devices.loop();
+  TEST_ASSERT_EQUAL_INT(1, canonDriver.dispatchCount);
+  scenes.loop(10501);  // completes RecordStart, enters trailing Wait(400)
+  scenes.loop(10900);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ScenePhase::RunningStart),
+                        static_cast<int>(scenes.progress().phase));
+  scenes.loop(10901);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ScenePhase::IdleArmed),
+                        static_cast<int>(scenes.progress().phase));
+
+  // Stop across uint32_t millis() wraparound: step 0 Wait(400) starts at
+  // 0xFFFFFF00u and must expire at 0xFFFFFF00u + 400 = 0x00000090u!
+  canonDriver.dispatchCount = 0;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRunStatus::Ok),
+                        static_cast<int>(scenes.stop()));
+  scenes.loop(0xFFFFFF00u);
+  devices.loop();
+  TEST_ASSERT_EQUAL_INT(0, canonDriver.dispatchCount);
+  scenes.loop(0xFFFFFF00u + 399u);
+  devices.loop();
+  TEST_ASSERT_EQUAL_INT(0, canonDriver.dispatchCount);
+  scenes.loop(0xFFFFFF00u + 400u);
+  devices.loop();
+  TEST_ASSERT_EQUAL_INT(1, canonDriver.dispatchCount);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::CommandType::RecordStop),
+                        static_cast<int>(canonDriver.lastCommand));
+  scenes.cancel();
+}
+
+void test_scene_health_monitoring_honest_classification_and_insta360_timeout() {
+  MemoryBackend deviceBackend;
+  MemoryBackend sceneBackend;
+  FakeDriver canonDriver(studio::DriverId::CanonBle);
+  FakeDriver instaDriver(studio::DriverId::Insta360);
+  FakeDriver lightDriver(studio::DriverId::AputureLight);
+  studio::DeviceDriver* drivers[] = {&canonDriver, &instaDriver, &lightDriver};
+  studio::DeviceManager devices(deviceBackend, drivers, 3);
+  TEST_ASSERT_TRUE(devices.begin());
+
+  studio::InstanceId camId = studio::kInvalidInstanceId;
+  studio::InstanceId instaId = studio::kInvalidInstanceId;
+  studio::InstanceId lightId = studio::kInvalidInstanceId;
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(devices.add(studio::DriverId::CanonBle, "R6", camId)));
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(
+          devices.add(studio::DriverId::Insta360, "X6", instaId)));
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(
+          devices.add(studio::DriverId::AputureLight, "Key", lightId)));
+
+  studio::SceneService scenes(sceneBackend, devices);
+  TEST_ASSERT_TRUE(scenes.begin());
+
+  // 1. Light-only scene reports honest "Active" (not "Recording").
+  studio::SceneId lightScene = studio::kInvalidSceneId;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRegistryStatus::Ok),
+                        static_cast<int>(scenes.add("Lights", lightScene)));
+  studio::SceneRecord lr = *scenes.find(lightScene);
+  lr.startCount = 1;
+  lr.startSteps[0] = studio::makeActionStep(lightId, studio::CommandType::TurnOn);
+  studio::generateStopSteps(lr);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRegistryStatus::Ok),
+                        static_cast<int>(scenes.replace(lr)));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRunStatus::Ok),
+                        static_cast<int>(scenes.start(lightScene)));
+  for (uint32_t t = 1; t < 10; ++t) {
+    devices.loop();
+    scenes.loop(t);
+  }
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ScenePhase::IdleArmed),
+                        static_cast<int>(scenes.progress().phase));
+  TEST_ASSERT_EQUAL_STRING("Active", scenes.progress().detail);
+  TEST_ASSERT_EQUAL_UINT8(0, scenes.progress().confirmedRecordingCount);
+  TEST_ASSERT_EQUAL_UINT8(0, scenes.progress().unconfirmedTriggerCount);
+
+  // 2. Confirmed recording scene detects unexpected stop and target drop.
+  studio::SceneId recScene = studio::kInvalidSceneId;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRegistryStatus::Ok),
+                        static_cast<int>(scenes.add("Cam", recScene)));
+  studio::SceneRecord rr = *scenes.find(recScene);
+  rr.startCount = 1;
+  rr.startSteps[0] =
+      studio::makeActionStep(camId, studio::CommandType::RecordStart);
+  studio::generateStopSteps(rr);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRegistryStatus::Ok),
+                        static_cast<int>(scenes.replace(rr)));
+
+  // Switching directly via start() from held lightScene releases lightId!
+  canonDriver.recordingConfirmed = true;
+  canonDriver.recording = true;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRunStatus::Ok),
+                        static_cast<int>(scenes.start(recScene)));
+  TEST_ASSERT_FALSE(
+      devices.ownedBy(lightId, studio::ConnectionOwner::Sequence));
+  for (uint32_t t = 10; t < 20; ++t) {
+    devices.loop();
+    scenes.loop(t);
+  }
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ScenePhase::IdleArmed),
+                        static_cast<int>(scenes.progress().phase));
+  TEST_ASSERT_EQUAL_STRING("Recording", scenes.progress().detail);
+  TEST_ASSERT_EQUAL_UINT8(1, scenes.progress().confirmedRecordingCount);
+  TEST_ASSERT_FALSE(scenes.progress().degraded);
+
+  // Camera unexpectedly stops recording (overheat/card full):
+  canonDriver.recording = false;
+  scenes.loop(100);
+  TEST_ASSERT_TRUE(scenes.progress().degraded);
+  TEST_ASSERT_EQUAL_STRING("Stopped: R6", scenes.progress().degradedDetail);
+  TEST_ASSERT_EQUAL_STRING("Stopped: R6", scenes.progress().detail);
+
+  // Camera disconnects completely:
+  canonDriver.forceDisconnected = true;
+  scenes.loop(101);
+  TEST_ASSERT_TRUE(scenes.progress().degraded);
+  TEST_ASSERT_EQUAL_UINT8(1, scenes.progress().droppedCount);
+  TEST_ASSERT_EQUAL_STRING("Dropped: R6", scenes.progress().degradedDetail);
+  scenes.cancel();
+
+  // 3. Insta360 respects 10 s CommandTraits timeout and cancels pending on timeout.
+  studio::SceneId instaScene = studio::kInvalidSceneId;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRegistryStatus::Ok),
+                        static_cast<int>(scenes.add("Insta", instaScene)));
+  studio::SceneRecord ir = *scenes.find(instaScene);
+  ir.startCount = 1;
+  ir.startSteps[0] =
+      studio::makeActionStep(instaId, studio::CommandType::RecordStart);
+  studio::generateStopSteps(ir);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRegistryStatus::Ok),
+                        static_cast<int>(scenes.replace(ir)));
+  instaDriver.pendingCommand = studio::CommandType::RecordStart;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRunStatus::Ok),
+                        static_cast<int>(scenes.start(instaScene)));
+  scenes.loop(1000);
+  devices.loop();
+  scenes.loop(1001);
+  TEST_ASSERT_TRUE(instaDriver.commandPending);
+  // At 5500 ms (past default 5 s), Insta360 MUST still be waiting (10 s budget).
+  scenes.loop(6500);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ScenePhase::RunningStart),
+                        static_cast<int>(scenes.progress().phase));
+  TEST_ASSERT_EQUAL_INT(0, instaDriver.cancelPendingCount);
+  // At 10000 ms elapsed (11000 ms), it times out AND cancels pending command.
+  scenes.loop(11000);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ScenePhase::Failed),
+                        static_cast<int>(scenes.progress().phase));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRunStatus::ActionTimeout),
+                        static_cast<int>(scenes.progress().lastStatus));
+  TEST_ASSERT_EQUAL_INT(1, instaDriver.cancelPendingCount);
+  TEST_ASSERT_FALSE(instaDriver.commandPending);
+  scenes.cancel();
+}
+
+void test_validator_enforces_four_ble_link_budget_and_expanded_command_traits() {
+  MemoryBackend deviceBackend;
+  MemoryBackend sceneBackend;
+  FakeDriver shark(studio::DriverId::SharkNanoII);
+  FakeDriver canon(studio::DriverId::CanonBle);
+  FakeDriver tascam(studio::DriverId::TascamX8);
+  FakeDriver gopro(studio::DriverId::GoPro);
+  FakeDriver dji(studio::DriverId::DjiOsmo);
+  FakeDriver aputure(studio::DriverId::AputureLight);
+  FakeDriver zhiyun(studio::DriverId::ZhiyunLight);
+  FakeDriver ha(studio::DriverId::HomeAssistant);
+  aputure.sharedBleFamily = studio::DriverId::PanelOwnedMesh;
+  aputure.sharedBleGroup = 1;
+  zhiyun.sharedBleFamily = studio::DriverId::PanelOwnedMesh;
+  zhiyun.sharedBleGroup = 1;
+  studio::DeviceDriver* drivers[] = {&shark, &canon,   &tascam, &gopro,
+                                     &dji,   &aputure, &zhiyun, &ha};
+  studio::DeviceManager devices(deviceBackend, drivers, 8);
+  TEST_ASSERT_TRUE(devices.begin());
+
+  studio::InstanceId sharkId = 0, canonId = 0, tascamId = 0, goproId = 0,
+                     djiId = 0, aputureId = 0, zhiyunId = 0, haId = 0;
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(devices.add(studio::DriverId::SharkNanoII, "Shark", sharkId)));
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(devices.add(studio::DriverId::CanonBle, "Canon", canonId)));
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(devices.add(studio::DriverId::TascamX8, "X8", tascamId)));
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(devices.add(studio::DriverId::GoPro, "GoPro", goproId)));
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(devices.add(studio::DriverId::DjiOsmo, "DJI", djiId)));
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(
+          devices.add(studio::DriverId::AputureLight, "Key", aputureId)));
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(
+          devices.add(studio::DriverId::ZhiyunLight, "Fill", zhiyunId)));
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(devices.addHomeAssistantEntity(
+          studio::HomeAssistantDomain::Switch, "switch.studio", "Studio",
+          haId)));
+
+  studio::SceneService scenes(sceneBackend, devices);
+  TEST_ASSERT_TRUE(scenes.begin());
+
+  // 5 distinct physical BLE links -> TooManyBleLinks!
+  studio::SceneRecord fiveBle;
+  std::strcpy(fiveBle.name, "Five BLE");
+  fiveBle.startCount = 5;
+  fiveBle.startSteps[0] =
+      studio::makeActionStep(sharkId, studio::CommandType::KeypointGo, 1, 0);
+  fiveBle.startSteps[1] =
+      studio::makeActionStep(canonId, studio::CommandType::RecordStart);
+  fiveBle.startSteps[2] =
+      studio::makeActionStep(tascamId, studio::CommandType::RecordStart);
+  fiveBle.startSteps[3] =
+      studio::makeActionStep(goproId, studio::CommandType::RecordStart);
+  fiveBle.startSteps[4] =
+      studio::makeActionStep(djiId, studio::CommandType::RecordStart);
+  studio::generateStopSteps(fiveBle);
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::SceneValidationStatus::TooManyBleLinks),
+      static_cast<int>(scenes.validate(fiveBle)));
+
+  // 3 single BLE links + 2 shared-mesh lights (1 BLE link) + 1 HA (0 BLE links)
+  // = 6 targets, 4 physical BLE links -> Ok! Also tests Shark & CameraPower!
+  studio::SceneRecord sixTargetsFourBle;
+  std::strcpy(sixTargetsFourBle.name, "Studio");
+  sixTargetsFourBle.startCount = 6;
+  sixTargetsFourBle.startSteps[0] =
+      studio::makeActionStep(aputureId, studio::CommandType::TurnOn);
+  sixTargetsFourBle.startSteps[1] =
+      studio::makeActionStep(zhiyunId, studio::CommandType::TurnOn);
+  sixTargetsFourBle.startSteps[2] =
+      studio::makeActionStep(haId, studio::CommandType::TurnOn);
+  sixTargetsFourBle.startSteps[3] =
+      studio::makeActionStep(sharkId, studio::CommandType::SetRunState, 1, 0);
+  sixTargetsFourBle.startSteps[4] =
+      studio::makeActionStep(canonId, studio::CommandType::CameraPowerOn);
+  sixTargetsFourBle.startSteps[5] =
+      studio::makeActionStep(tascamId, studio::CommandType::RecordStart);
+  studio::generateStopSteps(sixTargetsFourBle);
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::SceneValidationStatus::Ok),
+      static_cast<int>(scenes.validate(sixTargetsFourBle)));
+  // Check generated stop mappings for CameraPowerOn -> CameraPowerOff and
+  // SetRunState -> StopMotion.
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::CommandType::CameraPowerOff),
+                        static_cast<int>(sixTargetsFourBle.stopSteps[1].command));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::CommandType::StopMotion),
+                        static_cast<int>(sixTargetsFourBle.stopSteps[2].command));
+
+  // Verify CommandTrait metadata.
+  TEST_ASSERT_TRUE(studio::commandBlindToggle(studio::CommandType::RecordTrigger));
+  TEST_ASSERT_TRUE(studio::commandBlindToggle(studio::CommandType::Press));
+  TEST_ASSERT_TRUE(studio::commandBlindToggle(studio::CommandType::Activate));
+  TEST_ASSERT_FALSE(studio::commandBlindToggle(studio::CommandType::RecordStart));
+  TEST_ASSERT_TRUE(studio::commandIdempotent(studio::CommandType::RecordStop));
+  TEST_ASSERT_TRUE(studio::commandParallelSafe(studio::CommandType::TurnOn));
+  TEST_ASSERT_EQUAL_UINT32(
+      10000u, studio::commandTimeoutMs(studio::DriverId::Insta360,
+                                       studio::CommandType::RecordStart));
+}
+
+void test_parallel_step_waves_batch_distinct_targets_and_preserve_barriers() {
+  MemoryBackend deviceBackend;
+  MemoryBackend sceneBackend;
+  FakeDriver lightA(studio::DriverId::AputureLight);
+  FakeDriver lightB(studio::DriverId::ZhiyunLight);
+  FakeDriver canon(studio::DriverId::CanonBle);
+  lightA.sharedBleFamily = studio::DriverId::PanelOwnedMesh;
+  lightA.sharedBleGroup = 1;
+  lightB.sharedBleFamily = studio::DriverId::PanelOwnedMesh;
+  lightB.sharedBleGroup = 1;
+  lightA.pendingCommand = studio::CommandType::TurnOn;
+  lightB.pendingCommand = studio::CommandType::TurnOn;
+  canon.pendingCommand = studio::CommandType::RecordStart;
+  studio::DeviceDriver* drivers[] = {&lightA, &lightB, &canon};
+  studio::DeviceManager devices(deviceBackend, drivers, 3);
+  TEST_ASSERT_TRUE(devices.begin());
+
+  studio::InstanceId lightAId = 0, lightBId = 0, camId = 0;
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(
+          devices.add(studio::DriverId::AputureLight, "Key", lightAId)));
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(
+          devices.add(studio::DriverId::ZhiyunLight, "Fill", lightBId)));
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(devices.add(studio::DriverId::CanonBle, "R6", camId)));
+
+  studio::SceneService scenes(sceneBackend, devices);
+  TEST_ASSERT_TRUE(scenes.begin());
+  studio::SceneId sceneId = studio::kInvalidSceneId;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRegistryStatus::Ok),
+                        static_cast<int>(scenes.add("Parallel", sceneId)));
+  studio::SceneRecord record = *scenes.find(sceneId);
+  // Wave 1: [lightA TurnOn, lightB TurnOn, cam RecordStart] (3 distinct devices)
+  // Wave 2: [lightA SetLightCct] (duplicate target closes Wave 1!)
+  record.startCount = 4;
+  record.startSteps[0] =
+      studio::makeActionStep(lightAId, studio::CommandType::TurnOn);
+  record.startSteps[1] =
+      studio::makeActionStep(lightBId, studio::CommandType::TurnOn);
+  record.startSteps[2] =
+      studio::makeActionStep(camId, studio::CommandType::RecordStart);
+  record.startSteps[3] =
+      studio::makeActionStep(lightAId, studio::CommandType::SetLightCct, 5600,
+                             50, 0);
+  record.stopMode = studio::SceneStopMode::Generated;
+  studio::generateStopSteps(record);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRegistryStatus::Ok),
+                        static_cast<int>(scenes.replace(record)));
+
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRunStatus::Ok),
+                        static_cast<int>(scenes.start(sceneId)));
+  // Connecting -> RunningStart dispatches all 3 steps of Wave 1 into queue.
+  scenes.loop(1);
+  // Drain 3 commands from DeviceManager queue while all 3 stay commandPending.
+  for (uint32_t t = 2; t <= 4; ++t) {
+    devices.loop();
+    scenes.loop(t);
+  }
+  // All 3 distinct targets are concurrently pending confirmation!
+  TEST_ASSERT_TRUE(lightA.commandPending);
+  TEST_ASSERT_TRUE(lightB.commandPending);
+  TEST_ASSERT_TRUE(canon.commandPending);
+  TEST_ASSERT_EQUAL_INT(1, lightA.dispatchCount);  // step 3 NOT dispatched yet!
+  TEST_ASSERT_EQUAL_INT(1, lightB.dispatchCount);
+  TEST_ASSERT_EQUAL_INT(1, canon.dispatchCount);
+
+  // Confirming only 2 of 3 keeps Wave 1 open (step 3 still waits).
+  lightA.commandPending = false;
+  lightB.commandPending = false;
+  scenes.loop(10);
+  devices.loop();
+  TEST_ASSERT_EQUAL_INT(1, lightA.dispatchCount);
+
+  // Confirming the 3rd advances to Wave 2 (lightA SetLightCct).
+  canon.commandPending = false;
+  scenes.loop(11);
+  devices.loop();
+  scenes.loop(12);
+  TEST_ASSERT_EQUAL_INT(2, lightA.dispatchCount);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::CommandType::SetLightCct),
+                        static_cast<int>(lightA.lastCommand));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ScenePhase::IdleArmed),
+                        static_cast<int>(scenes.progress().phase));
+  scenes.cancel();
+}
+
+namespace {
+int gEarlyPolicyCallCount = 0;
+bool countedEarlyPolicy() {
+  ++gEarlyPolicyCallCount;
+  return false;
+}
+}  // namespace
+
+void test_early_network_policy_is_throttled_to_250ms_and_retained_ha_protected() {
+  MemoryBackend deviceBackend;
+  MemoryBackend sceneBackend;
+  FakeDriver canon(studio::DriverId::CanonBle);
+  FakeDriver ha(studio::DriverId::HomeAssistant);
+  canon.ready = false;
+  studio::DeviceDriver* drivers[] = {&canon, &ha};
+  studio::DeviceManager devices(deviceBackend, drivers, 2);
+  TEST_ASSERT_TRUE(devices.begin());
+
+  studio::InstanceId camId = 0, haId = 0;
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(devices.add(studio::DriverId::CanonBle, "R6", camId)));
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(devices.addHomeAssistantEntity(
+          studio::HomeAssistantDomain::Switch, "switch.live", "Live", haId)));
+
+  studio::SceneService scenes(sceneBackend, devices);
+  TEST_ASSERT_TRUE(scenes.begin());
+  gEarlyPolicyCallCount = 0;
+  scenes.setEarlyNetworkPolicy(countedEarlyPolicy);
+
+  studio::SceneId sceneId = studio::kInvalidSceneId;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRegistryStatus::Ok),
+                        static_cast<int>(scenes.add("Throttle", sceneId)));
+  studio::SceneRecord record = *scenes.find(sceneId);
+  record.startCount = 2;
+  record.startSteps[0] =
+      studio::makeActionStep(camId, studio::CommandType::RecordStart);
+  record.startSteps[1] =
+      studio::makeActionStep(haId, studio::CommandType::TurnOn);
+  studio::generateStopSteps(record);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRegistryStatus::Ok),
+                        static_cast<int>(scenes.replace(record)));
+
+  // Cold HA: policy polled at t=1, throttled across t=2..250, polled again at t=251.
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRunStatus::Ok),
+                        static_cast<int>(scenes.prepare(sceneId)));
+  for (uint32_t t = 1; t <= 250; ++t) {
+    scenes.loop(t);
+  }
+  TEST_ASSERT_EQUAL_INT(1, gEarlyPolicyCallCount);
+  scenes.loop(251);
+  TEST_ASSERT_EQUAL_INT(2, gEarlyPolicyCallCount);
+  scenes.cancel();
+
+  // Retained HA: immediately re-owned on prepare() before Pass 0 runs.
+  TEST_ASSERT_TRUE(devices.acquire(haId, studio::ConnectionOwner::Foreground));
+  devices.loop();
+  devices.release(haId, studio::ConnectionOwner::Foreground);
+  TEST_ASSERT_TRUE(devices.isRetained(haId));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::SceneRunStatus::Ok),
+                        static_cast<int>(scenes.prepare(sceneId)));
+  TEST_ASSERT_TRUE(devices.ownedBy(haId, studio::ConnectionOwner::Sequence));
   scenes.cancel();
 }

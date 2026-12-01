@@ -19,6 +19,8 @@
 
 #define LV_TICK_CUSTOM 0
 #define LV_DPI_DEF 130
+#define LV_DISP_DEF_REFR_PERIOD 16
+#define LV_INDEV_DEF_READ_PERIOD 10
 
 #define LV_USE_LOG 0
 #define LV_USE_ASSERT_NULL 1
@@ -83,7 +85,7 @@
 #define LV_USE_TEXTAREA 1
 
 #define LV_USE_ANIMATION 1
-#define LV_USE_SHADOW 1
+#define LV_USE_SHADOW 0
 #define LV_USE_BLEND_MODES 0
 
 #define LV_THEME_DEFAULT_DARK 1
@@ -91,7 +93,7 @@
 // re-samples anti-aliased glyphs with nearest-neighbor and makes them look
 // jagged. Keep text crisp by disabling it.
 #define LV_THEME_DEFAULT_GROW 0
-#define LV_THEME_DEFAULT_TRANSITION_TIME 120
+#define LV_THEME_DEFAULT_TRANSITION_TIME 0
 
 #define LV_USE_CALENDAR 0
 #define LV_USE_CHART 0

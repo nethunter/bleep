@@ -6,6 +6,7 @@ class Insta360Driver : public DeviceDriver {
  public:
   DriverId driverId() const override { return DriverId::Insta360; }
   bool activate(const DeviceRecord&) override;
+  bool resume(const DeviceRecord&) override;
   void deactivate(InstanceId) override;
   bool retainWhileDisconnected(InstanceId) const override;
   void loop() override;
@@ -31,10 +32,12 @@ class Insta360Driver : public DeviceDriver {
     bool powerOnRequested = false;
     uint32_t commandDeadlineMs = 0;
     uint32_t connectedAtMs = 0;
+    uint32_t subscribedAtMs = 0;
     uint32_t syncDeadlineMs = 0;
     uint8_t diagnosticWritesRemaining = 0;
     uint8_t diagnosticWritesSeen = 0;
     bool syncConfirmed = false;
+    bool syncFallbackApplied = false;
     bool subscriptionEnabled = false;
     char address[kBleAddressCapacity] = "";
     uint8_t addressType = 0;
@@ -46,6 +49,7 @@ class Insta360Driver : public DeviceDriver {
   Session* firstPoweringOn();
   Session* sessionForHandle(uint16_t);
   void updateAdvertising();
+  void updateCameraScan();
   Session* sessions_[8] = {};
   Runtime* runtime_ = nullptr;
 };
@@ -56,6 +60,9 @@ class Insta360MiniDriver : public DeviceDriver {
   DriverId driverId() const override { return DriverId::Insta360Mini; }
   bool activate(const DeviceRecord& record) override {
     return shared_.activate(record);
+  }
+  bool resume(const DeviceRecord& record) override {
+    return shared_.resume(record);
   }
   bool retainWhileDisconnected(InstanceId id) const override {
     return shared_.retainWhileDisconnected(id);

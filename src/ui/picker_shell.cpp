@@ -11,6 +11,7 @@
 #include "fonts/ui_fonts.h"
 #include "haptic_feedback.h"
 #include "ui/round_page.h"
+#include "ui/title_marquee.h"
 
 namespace picker_shell {
 namespace {
@@ -39,6 +40,9 @@ lv_obj_t* body = nullptr;
 lv_obj_t* parameter0 = nullptr;
 lv_obj_t* parameter1 = nullptr;
 lv_obj_t* parameter2 = nullptr;
+lv_obj_t* parameter0Value = nullptr;
+lv_obj_t* parameter1Value = nullptr;
+lv_obj_t* parameter2Value = nullptr;
 lv_obj_t* colorWheel = nullptr;
 lv_obj_t* waitSpinbox = nullptr;
 studio::SceneStep initialSceneStep{};
@@ -388,20 +392,27 @@ void onSaveWait(lv_event_t*) {
   hide();
 }
 
+void onWaitPreset(lv_event_t* event) {
+  if (waitSpinbox == nullptr) return;
+  const int32_t ms =
+      static_cast<int32_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
+  lv_spinbox_set_value(waitSpinbox, ms);
+}
+
 void refreshWaitParameters() {
   lv_label_set_text(titleLabel, "Wait");
   lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_style_pad_row(body, 10, 0);
+  lv_obj_set_style_pad_row(body, 6, 0);
   lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
                         LV_FLEX_ALIGN_CENTER);
 
   lv_obj_t* hint = lv_label_create(body);
   lv_label_set_text(hint, "Duration (ms)");
-  lv_obj_set_style_text_font(hint, UI_FONT_14, 0);
+  lv_obj_set_style_text_font(hint, UI_FONT_12, 0);
   lv_obj_set_style_text_color(hint, lv_color_hex(kColMuted), 0);
 
   lv_obj_t* controls = lv_obj_create(body);
-  lv_obj_set_size(controls, 158, 38);
+  lv_obj_set_size(controls, 158, 36);
   lv_obj_set_style_bg_opa(controls, LV_OPA_TRANSP, 0);
   lv_obj_set_style_border_width(controls, 0, 0);
   lv_obj_set_style_pad_all(controls, 0, 0);
@@ -425,9 +436,67 @@ void refreshWaitParameters() {
   lv_obj_set_size(plus, 34, 34);
   lv_obj_align(plus, LV_ALIGN_RIGHT_MID, 0, 0);
 
+  lv_obj_t* presets = lv_obj_create(body);
+  lv_obj_set_size(presets, 170, 26);
+  lv_obj_set_style_bg_opa(presets, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(presets, 0, 0);
+  lv_obj_set_style_pad_all(presets, 0, 0);
+  lv_obj_set_style_pad_column(presets, 3, 0);
+  lv_obj_set_flex_flow(presets, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(presets, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
+                        LV_FLEX_ALIGN_CENTER);
+  lv_obj_clear_flag(presets, LV_OBJ_FLAG_SCROLLABLE);
+  struct WaitPreset {
+    const char* label;
+    uint32_t ms;
+  };
+  constexpr WaitPreset kPresets[] = {
+      {"0.2s", 200}, {"0.5s", 500}, {"1s", 1000}, {"2s", 2000}, {"5s", 5000},
+  };
+  for (const WaitPreset& preset : kPresets) {
+    lv_obj_t* chip = makeButton(presets, preset.label, nullptr, kColPanel);
+    lv_obj_set_size(chip, 31, 24);
+    lv_obj_set_style_pad_all(chip, 0, 0);
+    lv_obj_set_style_radius(chip, 6, 0);
+    lv_obj_set_style_text_font(lv_obj_get_child(chip, 0), UI_FONT_12, 0);
+    lv_obj_add_event_cb(
+        chip, onWaitPreset, LV_EVENT_CLICKED,
+        reinterpret_cast<void*>(static_cast<uintptr_t>(preset.ms)));
+  }
+
   lv_obj_t* save = makeButton(body, editingSceneStep ? "Save wait" : "Add wait",
                               onSaveWait, kColAccent);
   lv_obj_set_size(save, 110, 30);
+}
+
+void updateLightParameterLabels() {
+  char buf[16];
+  if (lightEditorRgb) {
+    if (parameter0Value != nullptr) {
+      std::snprintf(buf, sizeof(buf), "Sat %d%%",
+                    static_cast<int>(draftRgbSaturation));
+      studio_ui::setLabelTextIfChanged(parameter0Value, buf);
+    }
+    if (parameter1Value != nullptr) {
+      std::snprintf(buf, sizeof(buf), "Bri %d%%",
+                    static_cast<int>(draftRgbBrightness));
+      studio_ui::setLabelTextIfChanged(parameter1Value, buf);
+    }
+  } else {
+    if (parameter0Value != nullptr) {
+      std::snprintf(buf, sizeof(buf), "%dK", static_cast<int>(draftCctKelvin));
+      studio_ui::setLabelTextIfChanged(parameter0Value, buf);
+    }
+    if (parameter1Value != nullptr) {
+      std::snprintf(buf, sizeof(buf), "%d%%",
+                    static_cast<int>(draftCctBrightness));
+      studio_ui::setLabelTextIfChanged(parameter1Value, buf);
+    }
+    if (parameter2Value != nullptr) {
+      std::snprintf(buf, sizeof(buf), "%+d", static_cast<int>(draftCctTint));
+      studio_ui::setLabelTextIfChanged(parameter2Value, buf);
+    }
+  }
 }
 
 void captureLightEditorDraft() {
@@ -441,6 +510,7 @@ void captureLightEditorDraft() {
     draftCctBrightness = lv_slider_get_value(parameter1);
     draftCctTint = parameter2 != nullptr ? lv_slider_get_value(parameter2) : 0;
   }
+  updateLightParameterLabels();
 }
 
 void schedulePreview(lv_event_t*) {
@@ -457,24 +527,32 @@ void onLightMode(lv_event_t* event) {
 }
 
 lv_obj_t* labeledParameter(lv_obj_t* parent, const char* label, int minimum,
-                           int maximum, int value, lv_obj_t*& slider) {
+                           int maximum, int value, lv_obj_t*& slider,
+                           lv_obj_t*& valueLabel) {
   lv_obj_t* row = lv_obj_create(parent);
-  lv_obj_set_size(row, 158, 25);
+  lv_obj_set_size(row, 166, 25);
   lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
   lv_obj_set_style_border_width(row, 0, 0);
   lv_obj_set_style_pad_all(row, 0, 0);
   lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_t* text = lv_label_create(row);
   lv_label_set_text(text, label);
-  lv_obj_set_style_text_font(text, UI_FONT_14, 0);
+  lv_obj_set_style_text_font(text, UI_FONT_12, 0);
+  lv_obj_set_style_text_color(text, lv_color_hex(kColMuted), 0);
   lv_obj_align(text, LV_ALIGN_LEFT_MID, 0, 0);
   slider = lv_slider_create(row);
-  lv_obj_set_size(slider, 105, 8);
-  lv_obj_align(slider, LV_ALIGN_RIGHT_MID, 0, 0);
+  lv_obj_set_size(slider, 82, 8);
+  lv_obj_align(slider, LV_ALIGN_LEFT_MID, 32, 0);
   lv_slider_set_range(slider, minimum, maximum);
   lv_slider_set_value(slider, value, LV_ANIM_OFF);
   lv_obj_add_event_cb(slider, schedulePreview, LV_EVENT_VALUE_CHANGED,
                       nullptr);
+  valueLabel = lv_label_create(row);
+  lv_obj_set_width(valueLabel, 46);
+  lv_obj_set_style_text_align(valueLabel, LV_TEXT_ALIGN_RIGHT, 0);
+  lv_obj_set_style_text_font(valueLabel, UI_FONT_12, 0);
+  lv_obj_set_style_text_color(valueLabel, lv_color_hex(kColText), 0);
+  lv_obj_align(valueLabel, LV_ALIGN_RIGHT_MID, 0, 0);
   return row;
 }
 
@@ -516,7 +594,7 @@ void refreshLightParameters() {
   }
   if (lightEditorRgb) {
     lv_obj_t* row = lv_obj_create(body);
-    lv_obj_set_size(row, 158, 67);
+    lv_obj_set_size(row, 164, 67);
     lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(row, 0, 0);
     lv_obj_set_style_pad_all(row, 0, 0);
@@ -529,29 +607,28 @@ void refreshLightParameters() {
     lv_obj_add_event_cb(colorWheel, schedulePreview, LV_EVENT_VALUE_CHANGED,
                         nullptr);
     lv_obj_t* controls = lv_obj_create(row);
-    lv_obj_set_size(controls, 88, 67);
+    lv_obj_set_size(controls, 92, 67);
     lv_obj_align(controls, LV_ALIGN_RIGHT_MID, 0, 0);
     lv_obj_set_style_bg_opa(controls, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(controls, 0, 0);
     lv_obj_set_style_pad_all(controls, 0, 0);
-    lv_obj_t* sat = lv_label_create(controls);
-    lv_label_set_text(sat, "Sat");
-    lv_obj_set_style_text_font(sat, UI_FONT_14, 0);
-    lv_obj_align(sat, LV_ALIGN_TOP_LEFT, 0, 2);
+    lv_obj_clear_flag(controls, LV_OBJ_FLAG_SCROLLABLE);
+    parameter0Value = lv_label_create(controls);
+    lv_obj_set_style_text_font(parameter0Value, UI_FONT_12, 0);
+    lv_obj_align(parameter0Value, LV_ALIGN_TOP_RIGHT, -6, 1);
     parameter0 = lv_slider_create(controls);
-    lv_obj_set_size(parameter0, 55, 8);
-    lv_obj_align(parameter0, LV_ALIGN_TOP_RIGHT, -1, 7);
+    lv_obj_set_size(parameter0, 74, 8);
+    lv_obj_align(parameter0, LV_ALIGN_TOP_RIGHT, -7, 18);
     lv_slider_set_range(parameter0, 0, 100);
     lv_slider_set_value(parameter0, draftRgbSaturation, LV_ANIM_OFF);
     lv_obj_add_event_cb(parameter0, schedulePreview, LV_EVENT_VALUE_CHANGED,
                         nullptr);
-    lv_obj_t* bri = lv_label_create(controls);
-    lv_label_set_text(bri, "Bri");
-    lv_obj_set_style_text_font(bri, UI_FONT_14, 0);
-    lv_obj_align(bri, LV_ALIGN_BOTTOM_LEFT, 0, -7);
+    parameter1Value = lv_label_create(controls);
+    lv_obj_set_style_text_font(parameter1Value, UI_FONT_12, 0);
+    lv_obj_align(parameter1Value, LV_ALIGN_TOP_RIGHT, -6, 34);
     parameter1 = lv_slider_create(controls);
-    lv_obj_set_size(parameter1, 55, 8);
-    lv_obj_align(parameter1, LV_ALIGN_BOTTOM_RIGHT, -1, -9);
+    lv_obj_set_size(parameter1, 74, 8);
+    lv_obj_align(parameter1, LV_ALIGN_TOP_RIGHT, -7, 51);
     lv_slider_set_range(parameter1, 0, 100);
     lv_slider_set_value(parameter1, draftRgbBrightness, LV_ANIM_OFF);
     lv_obj_add_event_cb(parameter1, schedulePreview, LV_EVENT_VALUE_CHANGED,
@@ -560,11 +637,16 @@ void refreshLightParameters() {
     const bool x100 = selected != nullptr &&
                       selected->driverId == studio::DriverId::ZhiyunLight;
     labeledParameter(body, "K", x100 ? 2700 : 2300,
-                     x100 ? 6500 : 10000, draftCctKelvin, parameter0);
-    labeledParameter(body, "Bri", 0, 100, draftCctBrightness, parameter1);
-    if (supportsTint)
-      labeledParameter(body, "Tint", -1000, 1000, draftCctTint, parameter2);
+                     x100 ? 6500 : 10000, draftCctKelvin, parameter0,
+                     parameter0Value);
+    labeledParameter(body, "Bri", 0, 100, draftCctBrightness, parameter1,
+                     parameter1Value);
+    if (supportsTint) {
+      labeledParameter(body, "Tint", -1000, 1000, draftCctTint, parameter2,
+                       parameter2Value);
+    }
   }
+  updateLightParameterLabels();
   lv_obj_t* save = makeButton(
       body, editingSceneStep ? "Save look"
                              : (lightEditorTurnsOn ? "Add look + On" : "Add look"),
@@ -853,7 +935,8 @@ void refresh() {
   }
   setChrome();
   lv_obj_clean(body);
-  parameter0 = parameter1 = parameter2 = colorWheel = waitSpinbox = nullptr;
+  parameter0 = parameter1 = parameter2 = parameter0Value = parameter1Value =
+      parameter2Value = colorWheel = waitSpinbox = nullptr;
   if (level == Level::Category) {
     refreshCategory();
   } else if (level == Level::DeviceList) {
@@ -996,6 +1079,8 @@ void hide() {
   closeButton = nullptr;
   backButton = nullptr;
   body = nullptr;
+  parameter0 = parameter1 = parameter2 = parameter0Value = parameter1Value =
+      parameter2Value = colorWheel = waitSpinbox = nullptr;
   level = Level::Category;
   selectedDevice = studio::kInvalidInstanceId;
   editingSceneStep = false;

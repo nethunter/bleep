@@ -152,7 +152,11 @@ FirmwareUpdateService& service() {
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <atomic>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
+#include "core/wifi_arbiter.h"
 #include "wifi_station_cache.h"
 
 #if ARDUINO_USB_CDC_ON_BOOT
@@ -194,10 +198,11 @@ constexpr uint32_t kConnectTimeoutMs = 12000;
 constexpr uint32_t kRequestTimeoutMs = 30000;
 constexpr uint32_t kRecoveryRequestTimeoutMs = 120000;
 constexpr uint32_t kBootValidationMs = 10000;
-constexpr uint32_t kWifiShutdownSettleMs = 250;
 constexpr uint32_t kWifiShutdownTimeoutMs = 2000;
-constexpr uint32_t kMinimumFreeHeap = 48000;
-constexpr uint32_t kMinimumLargestBlock = 36000;
+constexpr uint32_t kMinimumFreeHeap = 56000;
+constexpr uint32_t kMinimumLargestBlock = 40000;
+constexpr uint32_t kCheckWorkerStackBytes = 6144;
+constexpr UBaseType_t kCheckWorkerPriority = 1;
 constexpr char kStableManifestUrl[] =
     "https://github.com/nethunter/bleep/releases/latest/download/bleep-update.json";
 constexpr char kDevelopmentManifestUrl[] =
@@ -309,34 +314,72 @@ uint16_t releaseSequenceTag(uint64_t sequence) {
   }
   return static_cast<uint16_t>(((hash >> 16) ^ hash) & 0x7FFFu);
 }
-bool bundleMissingThisCheck = false;
+struct AvailableArtifact {
+  char manifest[kManifestCapacity] = {};
+  size_t manifestLength = 0;
+  uint8_t signature[kSignatureCapacity] = {};
+  size_t signatureLength = 0;
+  char payloadUrl[320] = {};
+  size_t expectedImageSize = 0;
+  uint8_t expectedSha[32] = {};
+};
+
+struct RecoveryArtifact {
+  char payloadUrl[320] = {};
+  size_t expectedImageSize = 0;
+  uint8_t expectedSha[32] = {};
+  uint64_t expectedSequence = 0;
+};
+
+struct CheckTaskContext {
+  enum class Outcome : uint8_t {
+    Ok,
+    Cancelled,
+    RedirectBlocked,
+    NotFound,
+    ServerError,
+    NetworkError,
+    Timeout,
+    BufferOverflow,
+  };
+
+  char manifestUrl[256] = {};
+  char bundleUrl[256] = {};
+  char signatureUrl[256] = {};
+  bool probeBundle = true;
+  bool useGlobalCaStore = false;
+
+  std::atomic<bool> cancelRequested{false};
+  std::atomic<bool> done{false};
+
+  TransferKind activeKind = TransferKind::None;
+  bool bufferOverflow = false;
+  bool bundleMissing = false;
+  bool usedBundle = false;
+  Outcome outcome = Outcome::NetworkError;
+  esp_err_t lastErr = ESP_OK;
+  int httpStatus = 0;
+  char manifest[kManifestCapacity] = {};
+  size_t manifestLength = 0;
+  uint8_t signature[kSignatureCapacity] = {};
+  size_t signatureLength = 0;
+};
+
 uint64_t lastManifestSequence = 0;
 bool runtimeIdle = false;
 bool automaticEligible = false;
-bool ownsWifi = false;
-bool wifiShutdownPending = false;
+bool globalStoreReady = false;
 bool bootPending = false;
 bool timeSyncStarted = false;
+bool checkCancelPending = false;
 uint32_t bootValidationStarted = 0;
 uint32_t operationStarted = 0;
-uint32_t wifiShutdownStarted = 0;
 esp_http_client_handle_t client = nullptr;
 TransferKind transferKind = TransferKind::None;
 OperationKind operationKind = OperationKind::None;
-char manifest[kManifestCapacity] = {};
-size_t manifestLength = 0;
-uint8_t signature[kSignatureCapacity] = {};
-size_t signatureLength = 0;
-char signatureUrl[256] = {};
-char bundleUrl[256] = {};
-const char* manifestUrl = kStableManifestUrl;
-char payloadUrl[320] = {};
-size_t expectedImageSize = 0;
-uint8_t expectedSha[32] = {};
-char recoveryPayloadUrl[320] = {};
-size_t expectedRecoveryImageSize = 0;
-uint8_t expectedRecoverySha[32] = {};
-uint64_t expectedRecoverySequence = 0;
+std::unique_ptr<AvailableArtifact> availableArtifact;
+std::unique_ptr<RecoveryArtifact> recoveryArtifact;
+CheckTaskContext* activeCheckTask = nullptr;
 uint64_t installedRecoverySequence = 0;
 bool recoveryRefreshPending = false;
 bool earlyRecoveryAttemptFailed = false;
@@ -415,6 +458,22 @@ void cleanupClient() {
   transferKind = TransferKind::None;
 }
 
+bool ensureGlobalCaStore() {
+  if (globalStoreReady) return true;
+  globalStoreReady = esp_tls_set_global_ca_store(
+      reinterpret_cast<const unsigned char*>(kUpdateTrustRoots),
+      sizeof(kUpdateTrustRoots)) == ESP_OK;
+  return globalStoreReady;
+}
+
+void freeGlobalCaStore() {
+  if (!globalStoreReady || activeCheckTask != nullptr || client != nullptr) {
+    return;
+  }
+  esp_tls_free_global_ca_store();
+  globalStoreReady = false;
+}
+
 void cleanupRecoveryWrite(bool abortWrite) {
   (void)abortWrite;
   recoveryWritePartition = nullptr;
@@ -428,23 +487,8 @@ void cleanupRecoveryWrite(bool abortWrite) {
 
 void releaseWifi() {
   cleanupClient();
-  if (!ownsWifi) return;
-  // disconnect(true) can deinitialize the ESP32-C3 driver before the tcpip
-  // task finishes its DHCP release, leaving that task with a dead Wi-Fi queue.
-  esp_netif_t* station = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-  if (station != nullptr) esp_netif_dhcpc_stop(station);
-  WiFi.disconnect(false, false);
-  ownsWifi = false;
-  wifiShutdownPending = true;
-  wifiShutdownStarted = millis();
-}
-
-void finishWifiShutdown(uint32_t now) {
-  if (!wifiShutdownPending || now - wifiShutdownStarted < kWifiShutdownSettleMs) return;
-  if (WiFi.status() == WL_CONNECTED &&
-      now - wifiShutdownStarted < kWifiShutdownTimeoutMs) return;
-  WiFi.mode(WIFI_OFF);
-  wifiShutdownPending = false;
+  freeGlobalCaStore();
+  studio::wifiArbiter().release(studio::WifiOwner::FirmwareUpdate);
 }
 
 void fail(const char* message) {
@@ -459,6 +503,7 @@ void fail(const char* message) {
 
 void scheduleRecoveryRetry(const char* message, bool retryable) {
   const bool recoveryWasBeingWritten = recoveryOtaActive;
+  timeSyncStarted = false;
   cleanupClient();
   cleanupRecoveryWrite(true);
   if (recoveryWasBeingWritten) snapshot.recoveryAvailable = false;
@@ -477,6 +522,7 @@ void scheduleRecoveryRetry(const char* message, bool retryable) {
   } else {
     recoveryRefreshPending = false;
     snapshot.recoveryUpdatePending = false;
+    recoveryArtifact.reset();
   }
   recordCheckResult(message);
   setMessage(Status::Failed, message);
@@ -490,77 +536,6 @@ void logHeap(const char* stage) {
                     heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
 }
 
-esp_err_t onHttpEvent(esp_http_client_event_t* event) {
-  if (event->event_id == HTTP_EVENT_ON_CONNECTED) logHeap("tls_connected");
-  else if (event->event_id == HTTP_EVENT_ON_FINISH) logHeap("transfer_finished");
-  else if (event->event_id == HTTP_EVENT_ERROR) logHeap("transfer_error");
-  if (event->event_id != HTTP_EVENT_ON_DATA || event->data_len <= 0) return ESP_OK;
-  const uint8_t* bytes = static_cast<const uint8_t*>(event->data);
-  const size_t length = static_cast<size_t>(event->data_len);
-  if (transferKind == TransferKind::Manifest ||
-      transferKind == TransferKind::Bundle) {
-    if (manifestLength + length >= sizeof(manifest)) return ESP_FAIL;
-    std::memcpy(manifest + manifestLength, bytes, length);
-    manifestLength += length;
-    manifest[manifestLength] = '\0';
-  } else if (transferKind == TransferKind::Signature) {
-    if (signatureLength + length > sizeof(signature)) return ESP_FAIL;
-    std::memcpy(signature + signatureLength, bytes, length);
-    signatureLength += length;
-  } else if (transferKind == TransferKind::RecoveryImage) {
-    if (!recoveryOtaActive || recoveryBytesWritten + length > expectedRecoveryImageSize ||
-        (recoveryBytesWritten == 0 && bytes[0] != 0xE9) ||
-        mbedtls_sha256_update_ret(&recoveryShaContext, bytes, length) != 0 ||
-        recoveryWritePartition == nullptr ||
-        esp_partition_write(recoveryWritePartition, recoveryBytesWritten,
-                            bytes, length) != ESP_OK) {
-      return ESP_FAIL;
-    }
-    recoveryBytesWritten += length;
-    snapshot.progressPercent = static_cast<uint8_t>(
-        std::min<size_t>(99, recoveryBytesWritten * 100 / expectedRecoveryImageSize));
-  }
-  return ESP_OK;
-}
-
-bool startTransfer(const char* url, TransferKind kind) {
-  cleanupClient();
-  // Parse the trust roots once and share them across the manifest, signature,
-  // and redirect handshakes instead of re-parsing the PEM bundle inside each
-  // TLS setup; the github.com hops already run within ~1-20 KB of the heap
-  // floor on this board.
-  static bool globalStoreReady = false;
-  if (!globalStoreReady) {
-    globalStoreReady = esp_tls_set_global_ca_store(
-        reinterpret_cast<const unsigned char*>(kUpdateTrustRoots),
-        sizeof(kUpdateTrustRoots)) == ESP_OK;
-  }
-  esp_http_client_config_t config = {};
-  config.url = url;
-  if (globalStoreReady) {
-    config.use_global_ca_store = true;
-  } else {
-    config.cert_pem = kUpdateTrustRoots;
-  }
-  config.user_agent = "Bleep-Firmware-Updater/1";
-  config.timeout_ms = 5000;
-  config.max_redirection_count = 4;
-  config.event_handler = onHttpEvent;
-  config.is_async = true;
-  // GitHub release responses carry large security headers, and asset redirects
-  // use long signed URLs. ESP-IDF configures RX and TX independently; leaving
-  // TX at its 512-byte default makes the redirected request line overflow.
-  const bool recoveryPayload = kind == TransferKind::RecoveryImage;
-  config.buffer_size = recoveryPayload ? kRecoveryHttpBufferSize
-                                       : kCheckReceiveBufferSize;
-  config.buffer_size_tx = recoveryPayload ? kRecoveryHttpBufferSize
-                                          : kCheckTransmitBufferSize;
-  transferKind = kind;
-  client = esp_http_client_init(&config);
-  operationStarted = millis();
-  return client != nullptr;
-}
-
 bool allowedEffectiveUrl(const char* url) {
   static const char* const prefixes[] = {
       "https://github.com/nethunter/bleep/releases/",
@@ -572,6 +547,253 @@ bool allowedEffectiveUrl(const char* url) {
     if (std::strncmp(url, prefix, std::strlen(prefix)) == 0) return true;
   }
   return false;
+}
+
+esp_err_t onRecoveryHttpEvent(esp_http_client_event_t* event) {
+  if (event->event_id == HTTP_EVENT_ON_CONNECTED) logHeap("tls_connected");
+  else if (event->event_id == HTTP_EVENT_ON_FINISH) logHeap("transfer_finished");
+  else if (event->event_id == HTTP_EVENT_ERROR) logHeap("transfer_error");
+  if (event->event_id != HTTP_EVENT_ON_DATA || event->data_len <= 0) return ESP_OK;
+  const uint8_t* bytes = static_cast<const uint8_t*>(event->data);
+  const size_t length = static_cast<size_t>(event->data_len);
+  if (transferKind == TransferKind::RecoveryImage) {
+    if (!recoveryOtaActive || !recoveryArtifact ||
+        recoveryBytesWritten + length > recoveryArtifact->expectedImageSize ||
+        (recoveryBytesWritten == 0 && bytes[0] != 0xE9) ||
+        mbedtls_sha256_update_ret(&recoveryShaContext, bytes, length) != 0 ||
+        recoveryWritePartition == nullptr ||
+        esp_partition_write(recoveryWritePartition, recoveryBytesWritten,
+                            bytes, length) != ESP_OK) {
+      return ESP_FAIL;
+    }
+    recoveryBytesWritten += length;
+    snapshot.progressPercent = static_cast<uint8_t>(
+        std::min<size_t>(99, recoveryBytesWritten * 100 /
+                                 recoveryArtifact->expectedImageSize));
+  }
+  return ESP_OK;
+}
+
+esp_err_t onWorkerHttpEvent(esp_http_client_event_t* event) {
+  auto* ctx = static_cast<CheckTaskContext*>(event->user_data);
+  if (ctx == nullptr) return ESP_FAIL;
+  if (ctx->cancelRequested.load(std::memory_order_acquire)) return ESP_FAIL;
+  if (event->event_id != HTTP_EVENT_ON_DATA || event->data_len <= 0) return ESP_OK;
+  const uint8_t* bytes = static_cast<const uint8_t*>(event->data);
+  const size_t length = static_cast<size_t>(event->data_len);
+  if (ctx->activeKind == TransferKind::Manifest ||
+      ctx->activeKind == TransferKind::Bundle) {
+    if (ctx->manifestLength + length >= sizeof(ctx->manifest)) {
+      ctx->bufferOverflow = true;
+      return ESP_FAIL;
+    }
+    std::memcpy(ctx->manifest + ctx->manifestLength, bytes, length);
+    ctx->manifestLength += length;
+    ctx->manifest[ctx->manifestLength] = '\0';
+  } else if (ctx->activeKind == TransferKind::Signature) {
+    if (ctx->signatureLength + length > sizeof(ctx->signature)) {
+      ctx->bufferOverflow = true;
+      return ESP_FAIL;
+    }
+    std::memcpy(ctx->signature + ctx->signatureLength, bytes, length);
+    ctx->signatureLength += length;
+  }
+  return ESP_OK;
+}
+
+CheckTaskContext::Outcome performWorkerFetch(CheckTaskContext* ctx,
+                                             const char* url,
+                                             TransferKind kind,
+                                             int& statusCode) {
+  statusCode = 0;
+  ctx->activeKind = kind;
+  ctx->bufferOverflow = false;
+  if (kind == TransferKind::Bundle || kind == TransferKind::Manifest) {
+    ctx->manifestLength = 0;
+    ctx->manifest[0] = '\0';
+  } else if (kind == TransferKind::Signature) {
+    ctx->signatureLength = 0;
+  }
+
+  esp_http_client_config_t config = {};
+  config.url = url;
+  if (ctx->useGlobalCaStore) {
+    config.use_global_ca_store = true;
+  } else {
+    config.cert_pem = kUpdateTrustRoots;
+  }
+  config.user_agent = "Bleep-Firmware-Updater/1";
+  config.timeout_ms = 4000;
+  config.max_redirection_count = 4;
+  config.event_handler = onWorkerHttpEvent;
+  config.user_data = ctx;
+  config.is_async = false;
+  config.buffer_size = kCheckReceiveBufferSize;
+  config.buffer_size_tx = kCheckTransmitBufferSize;
+
+  esp_http_client_handle_t http = esp_http_client_init(&config);
+  if (http == nullptr) {
+    ctx->lastErr = ESP_ERR_NO_MEM;
+    return CheckTaskContext::Outcome::NetworkError;
+  }
+
+  const esp_err_t err = esp_http_client_perform(http);
+  statusCode = esp_http_client_get_status_code(http);
+  char effectiveUrl[384] = {};
+  const bool urlOk =
+      esp_http_client_get_url(http, effectiveUrl, sizeof(effectiveUrl)) == ESP_OK;
+  esp_http_client_cleanup(http);
+
+  if (ctx->cancelRequested.load(std::memory_order_acquire)) {
+    return CheckTaskContext::Outcome::Cancelled;
+  }
+  if (ctx->bufferOverflow) {
+    return CheckTaskContext::Outcome::BufferOverflow;
+  }
+  if (err != ESP_OK) {
+    ctx->lastErr = err;
+    return CheckTaskContext::Outcome::NetworkError;
+  }
+  if (!urlOk || !allowedEffectiveUrl(effectiveUrl)) {
+    return CheckTaskContext::Outcome::RedirectBlocked;
+  }
+  return CheckTaskContext::Outcome::Ok;
+}
+
+// Bounded short-lived worker task isolating blocking lwIP DNS + mbedTLS
+// handshakes from loop() (ADR-010). Touches only its CheckTaskContext and
+// signals completion via atomic done flag; loop() owns all state, NVS, Wi-Fi,
+// CA store lifecycle, and context deletion.
+void checkWorkerTask(void* arg) {
+  auto* ctx = static_cast<CheckTaskContext*>(arg);
+  const uint32_t startedMs = millis();
+  bool needTwoFile = !ctx->probeBundle;
+
+  if (ctx->probeBundle &&
+      !ctx->cancelRequested.load(std::memory_order_acquire)) {
+    int code = 0;
+    const CheckTaskContext::Outcome result =
+        performWorkerFetch(ctx, ctx->bundleUrl, TransferKind::Bundle, code);
+    if (result == CheckTaskContext::Outcome::Ok) {
+      if (code == 404) {
+        ctx->bundleMissing = true;
+        needTwoFile = true;
+      } else if (code == 200) {
+        ctx->usedBundle = true;
+        ctx->outcome = CheckTaskContext::Outcome::Ok;
+        ctx->done.store(true, std::memory_order_release);
+        vTaskDelete(nullptr);
+        return;
+      } else {
+        ctx->httpStatus = code;
+        ctx->outcome = CheckTaskContext::Outcome::ServerError;
+        ctx->done.store(true, std::memory_order_release);
+        vTaskDelete(nullptr);
+        return;
+      }
+    } else {
+      ctx->outcome = result;
+      ctx->done.store(true, std::memory_order_release);
+      vTaskDelete(nullptr);
+      return;
+    }
+  }
+
+  if (needTwoFile && !ctx->cancelRequested.load(std::memory_order_acquire)) {
+    if (millis() - startedMs >= kRequestTimeoutMs) {
+      ctx->outcome = CheckTaskContext::Outcome::Timeout;
+      ctx->done.store(true, std::memory_order_release);
+      vTaskDelete(nullptr);
+      return;
+    }
+    int code = 0;
+    CheckTaskContext::Outcome result =
+        performWorkerFetch(ctx, ctx->manifestUrl, TransferKind::Manifest, code);
+    if (result != CheckTaskContext::Outcome::Ok) {
+      ctx->outcome = result;
+      ctx->done.store(true, std::memory_order_release);
+      vTaskDelete(nullptr);
+      return;
+    }
+    if (code == 404) {
+      ctx->httpStatus = code;
+      ctx->outcome = CheckTaskContext::Outcome::NotFound;
+      ctx->done.store(true, std::memory_order_release);
+      vTaskDelete(nullptr);
+      return;
+    }
+    if (code != 200) {
+      ctx->httpStatus = code;
+      ctx->outcome = CheckTaskContext::Outcome::ServerError;
+      ctx->done.store(true, std::memory_order_release);
+      vTaskDelete(nullptr);
+      return;
+    }
+    if (ctx->cancelRequested.load(std::memory_order_acquire)) {
+      ctx->outcome = CheckTaskContext::Outcome::Cancelled;
+      ctx->done.store(true, std::memory_order_release);
+      vTaskDelete(nullptr);
+      return;
+    }
+    if (millis() - startedMs >= kRequestTimeoutMs) {
+      ctx->outcome = CheckTaskContext::Outcome::Timeout;
+      ctx->done.store(true, std::memory_order_release);
+      vTaskDelete(nullptr);
+      return;
+    }
+    result = performWorkerFetch(ctx, ctx->signatureUrl, TransferKind::Signature,
+                                code);
+    if (result != CheckTaskContext::Outcome::Ok) {
+      ctx->outcome = result;
+      ctx->done.store(true, std::memory_order_release);
+      vTaskDelete(nullptr);
+      return;
+    }
+    if (code == 404) {
+      ctx->httpStatus = code;
+      ctx->outcome = CheckTaskContext::Outcome::NotFound;
+      ctx->done.store(true, std::memory_order_release);
+      vTaskDelete(nullptr);
+      return;
+    }
+    if (code != 200) {
+      ctx->httpStatus = code;
+      ctx->outcome = CheckTaskContext::Outcome::ServerError;
+      ctx->done.store(true, std::memory_order_release);
+      vTaskDelete(nullptr);
+      return;
+    }
+    ctx->usedBundle = false;
+    ctx->outcome = CheckTaskContext::Outcome::Ok;
+  } else if (ctx->cancelRequested.load(std::memory_order_acquire)) {
+    ctx->outcome = CheckTaskContext::Outcome::Cancelled;
+  }
+
+  ctx->done.store(true, std::memory_order_release);
+  vTaskDelete(nullptr);
+}
+
+bool startRecoveryTransfer(const char* url) {
+  cleanupClient();
+  ensureGlobalCaStore();
+  esp_http_client_config_t config = {};
+  config.url = url;
+  if (globalStoreReady) {
+    config.use_global_ca_store = true;
+  } else {
+    config.cert_pem = kUpdateTrustRoots;
+  }
+  config.user_agent = "Bleep-Firmware-Updater/1";
+  config.timeout_ms = 5000;
+  config.max_redirection_count = 4;
+  config.event_handler = onRecoveryHttpEvent;
+  config.is_async = true;
+  config.buffer_size = kRecoveryHttpBufferSize;
+  config.buffer_size_tx = kRecoveryHttpBufferSize;
+  transferKind = TransferKind::RecoveryImage;
+  client = esp_http_client_init(&config);
+  operationStarted = millis();
+  return client != nullptr;
 }
 
 bool hexNibble(char value, uint8_t& result) {
@@ -593,10 +815,12 @@ bool decodeSha(const char* text, uint8_t output[32]) {
   return true;
 }
 
-bool verifyManifest(const char* publicKey) {
+bool verifyManifest(const char* publicKey, const char* manifestBytes,
+                    size_t manifestLen, const uint8_t* sigBytes,
+                    size_t sigLen) {
   uint8_t digest[32];
-  mbedtls_sha256_ret(reinterpret_cast<const unsigned char*>(manifest),
-                     manifestLength, digest, 0);
+  mbedtls_sha256_ret(reinterpret_cast<const unsigned char*>(manifestBytes),
+                     manifestLen, digest, 0);
   mbedtls_pk_context key;
   mbedtls_pk_init(&key);
   const int parsed = mbedtls_pk_parse_public_key(
@@ -604,7 +828,7 @@ bool verifyManifest(const char* publicKey) {
       std::strlen(publicKey) + 1);
   const int verified = parsed == 0
       ? mbedtls_pk_verify(&key, MBEDTLS_MD_SHA256, digest, sizeof(digest),
-                          signature, signatureLength)
+                          sigBytes, sigLen)
       : parsed;
   mbedtls_pk_free(&key);
   return verified == 0;
@@ -628,21 +852,21 @@ const char* channelPublicKey(uint8_t channel) {
 
 RecoveryManifestResult parseRecoveryManifest(
     const studio::RecoveryRecord& record) {
-  if (record.manifestLength == 0 || record.manifestLength >= sizeof(manifest) ||
-      record.signatureLength == 0 || record.signatureLength > sizeof(signature) ||
+  if (record.manifestLength == 0 ||
+      record.manifestLength > sizeof(record.manifest) ||
+      record.signatureLength == 0 ||
+      record.signatureLength > sizeof(record.signature) ||
       record.channel > static_cast<uint8_t>(studio::FirmwareUpdateChannel::Development)) {
     return RecoveryManifestResult::None;
   }
-  std::memcpy(manifest, record.manifest, record.manifestLength);
-  manifestLength = record.manifestLength;
-  manifest[manifestLength] = '\0';
-  std::memcpy(signature, record.signature, record.signatureLength);
-  signatureLength = record.signatureLength;
-  if (!verifyManifest(channelPublicKey(record.channel))) {
+  if (!verifyManifest(channelPublicKey(record.channel), record.manifest,
+                      record.manifestLength, record.signature,
+                      record.signatureLength)) {
     return RecoveryManifestResult::Invalid;
   }
   JsonDocument document;
-  if (deserializeJson(document, manifest, manifestLength) != DeserializationError::Ok) {
+  if (deserializeJson(document, record.manifest, record.manifestLength) !=
+      DeserializationError::Ok) {
     return RecoveryManifestResult::Invalid;
   }
   if (std::strcmp(document["channel"] | "", channelName(record.channel)) != 0 ||
@@ -661,21 +885,28 @@ RecoveryManifestResult parseRecoveryManifest(
   const uint64_t sequence = document["recovery_sequence"] | 0ULL;
   const size_t imageSize = document["recovery_image_size"] | 0U;
   const char* url = document["recovery_payload_url"] | "";
+  uint8_t parsedSha[32] = {};
   if (sequence == 0 || imageSize == 0 || imageSize > kMaximumRecoveryImageSize ||
       std::strncmp(url, "https://github.com/nethunter/bleep/releases/download/",
                    std::strlen("https://github.com/nethunter/bleep/releases/download/")) != 0 ||
-      !decodeSha(document["recovery_sha256"] | "", expectedRecoverySha)) {
+      !decodeSha(document["recovery_sha256"] | "", parsedSha)) {
     return RecoveryManifestResult::Invalid;
   }
   if (sequence <= installedRecoverySequence) return RecoveryManifestResult::Current;
-  expectedRecoverySequence = sequence;
-  expectedRecoveryImageSize = imageSize;
-  std::strncpy(recoveryPayloadUrl, url, sizeof(recoveryPayloadUrl) - 1);
-  recoveryPayloadUrl[sizeof(recoveryPayloadUrl) - 1] = '\0';
+  std::unique_ptr<RecoveryArtifact> next(new (std::nothrow) RecoveryArtifact());
+  if (!next) return RecoveryManifestResult::Invalid;
+  next->expectedSequence = sequence;
+  next->expectedImageSize = imageSize;
+  std::memcpy(next->expectedSha, parsedSha, sizeof(parsedSha));
+  std::strncpy(next->payloadUrl, url, sizeof(next->payloadUrl) - 1);
+  next->payloadUrl[sizeof(next->payloadUrl) - 1] = '\0';
+  recoveryArtifact = std::move(next);
   return RecoveryManifestResult::Pending;
 }
 
-ManifestResult parseVerifiedManifest() {
+ManifestResult parseVerifiedManifest(const char* manifestBytes,
+                                     size_t manifestLen,
+                                     const uint8_t* sigBytes, size_t sigLen) {
   const bool development = studio::panelSettings().get().firmwareUpdateChannel ==
                            studio::FirmwareUpdateChannel::Development;
   const char* expectedChannel = development ? "development" : "stable";
@@ -683,9 +914,12 @@ ManifestResult parseVerifiedManifest() {
                                           : firmware_update_keys::kStableKeyId;
   const char* publicKey = development ? firmware_update_keys::kDevelopmentPublicKey
                                       : firmware_update_keys::kStablePublicKey;
-  if (!verifyManifest(publicKey)) return ManifestResult::Invalid;
+  if (!verifyManifest(publicKey, manifestBytes, manifestLen, sigBytes, sigLen)) {
+    return ManifestResult::Invalid;
+  }
   JsonDocument document;
-  if (deserializeJson(document, manifest, manifestLength) != DeserializationError::Ok) {
+  if (deserializeJson(document, manifestBytes, manifestLen) !=
+      DeserializationError::Ok) {
     return ManifestResult::Invalid;
   }
   if (std::strcmp(document["channel"] | "", expectedChannel) != 0 ||
@@ -701,20 +935,37 @@ ManifestResult parseVerifiedManifest() {
   lastManifestSequence = sequence;
   const size_t imageSize = document["image_size"] | 0U;
   const char* url = document["payload_url"] | "";
+  uint8_t parsedSha[32] = {};
   if (imageSize == 0 ||
       imageSize > kMaximumImageSize ||
       std::strncmp(url, "https://github.com/nethunter/bleep/releases/download/",
                    std::strlen("https://github.com/nethunter/bleep/releases/download/")) != 0 ||
-      !decodeSha(document["sha256"] | "", expectedSha)) {
+      !decodeSha(document["sha256"] | "", parsedSha)) {
     return ManifestResult::Invalid;
   }
   if (sequence <= build_info::kReleaseSequence ||
       sequence <= persisted.installedSequence) return ManifestResult::Current;
+  if (manifestLen > studio::kRecoveryManifestCapacity ||
+      sigLen > studio::kRecoverySignatureCapacity) {
+    return ManifestResult::Invalid;
+  }
+  std::unique_ptr<AvailableArtifact> artifact(
+      new (std::nothrow) AvailableArtifact());
+  if (!artifact) return ManifestResult::Invalid;
+  std::memcpy(artifact->manifest, manifestBytes, manifestLen);
+  artifact->manifestLength = manifestLen;
+  artifact->manifest[manifestLen] = '\0';
+  std::memcpy(artifact->signature, sigBytes, sigLen);
+  artifact->signatureLength = sigLen;
+  artifact->expectedImageSize = imageSize;
+  std::memcpy(artifact->expectedSha, parsedSha, sizeof(parsedSha));
+  std::strncpy(artifact->payloadUrl, url, sizeof(artifact->payloadUrl) - 1);
+  artifact->payloadUrl[sizeof(artifact->payloadUrl) - 1] = '\0';
+  availableArtifact = std::move(artifact);
   snapshot.releaseSequence = sequence;
-  expectedImageSize = imageSize;
   std::strncpy(snapshot.version, document["version"] | "unknown",
                sizeof(snapshot.version) - 1);
-  std::strncpy(payloadUrl, url, sizeof(payloadUrl) - 1);
+  snapshot.version[sizeof(snapshot.version) - 1] = '\0';
   return ManifestResult::Available;
 }
 
@@ -724,16 +975,18 @@ bool beginWifi() {
     setMessage(Status::Failed, "Configure Wi-Fi first");
     return false;
   }
+  if (!studio::wifiArbiter().acquire(studio::WifiOwner::FirmwareUpdate,
+                                     studio::WifiModeRequest::Station)) {
+    setMessage(Status::Failed, "Could not start Wi-Fi");
+    return false;
+  }
   if (WiFi.status() == WL_CONNECTED) {
-    ownsWifi = false;
     operationStarted = millis();
     timeSyncStarted = false;
     setMessage(Status::Connecting, "Preparing secure connection");
     return true;
   }
-  WiFi.mode(WIFI_STA);
   wifi_station_cache::begin(config.wifiSsid, config.wifiPassword);
-  ownsWifi = true;
   operationStarted = millis();
   timeSyncStarted = false;
   setMessage(Status::Connecting, "Connecting to Wi-Fi");
@@ -742,26 +995,38 @@ bool beginWifi() {
 
 void startManifestRequest() {
   logHeap("manifest_request");
+  if (activeCheckTask != nullptr) return;
+  auto* ctx = new (std::nothrow) CheckTaskContext();
+  if (ctx == nullptr) {
+    fail("Not enough memory for check");
+    return;
+  }
   const bool development = studio::panelSettings().get().firmwareUpdateChannel ==
                            studio::FirmwareUpdateChannel::Development;
   const char* url = development ? kDevelopmentManifestUrl : kStableManifestUrl;
-  manifestLength = 0;
-  signatureLength = 0;
-  bundleMissingThisCheck = false;
-  manifestUrl = url;
-  std::snprintf(signatureUrl, sizeof(signatureUrl), "%.*s.sig",
+  std::strncpy(ctx->manifestUrl, url, sizeof(ctx->manifestUrl) - 1);
+  ctx->manifestUrl[sizeof(ctx->manifestUrl) - 1] = '\0';
+  std::snprintf(ctx->signatureUrl, sizeof(ctx->signatureUrl), "%.*s.sig",
                 static_cast<int>(std::strlen(url) - 5), url);
   // Prefer the single-file bundle (manifest + base64 signature): one asset
   // download instead of two halves the TLS handshakes to github.com, which
   // run within a few KB of this board's heap floor. Releases without a bundle
   // answer 404 and the two-file flow takes over.
-  std::snprintf(bundleUrl, sizeof(bundleUrl), "%.*s.bundle",
+  std::snprintf(ctx->bundleUrl, sizeof(ctx->bundleUrl), "%.*s.bundle",
                 static_cast<int>(std::strlen(url) - 5), url);
-  const bool probeBundle = (persisted.reserved & kFlagBundleUnavailable) == 0;
-  if (!startTransfer(probeBundle ? bundleUrl : url,
-                     probeBundle ? TransferKind::Bundle
-                                 : TransferKind::Manifest)) {
-    fail("Could not start update check");
+  ctx->probeBundle = (persisted.reserved & kFlagBundleUnavailable) == 0;
+  ctx->useGlobalCaStore = ensureGlobalCaStore();
+
+  checkCancelPending = false;
+  operationStarted = millis();
+  activeCheckTask = ctx;
+  const BaseType_t created = xTaskCreate(
+      checkWorkerTask, "fw_chk", kCheckWorkerStackBytes, ctx,
+      kCheckWorkerPriority, nullptr);
+  if (created != pdPASS) {
+    activeCheckTask = nullptr;
+    delete ctx;
+    fail("Not enough memory for check");
     return;
   }
   setMessage(Status::Checking, "Checking for updates");
@@ -776,6 +1041,7 @@ bool restartMainForRecoveryUpdate() {
     return false;
   }
   cleanupClient();
+  studio::wifiArbiter().prepareForRestart();
   ESP.restart();
   return true;
 }
@@ -784,16 +1050,17 @@ bool startRecoveryRequest() {
   const esp_partition_t* recovery = esp_partition_find_first(
       ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, "recovery");
   if (recovery == nullptr || recovery == esp_ota_get_running_partition() ||
-      expectedRecoveryImageSize == 0 ||
-      expectedRecoveryImageSize > recovery->size) return false;
+      !recoveryArtifact || recoveryArtifact->expectedImageSize == 0 ||
+      recoveryArtifact->expectedImageSize > recovery->size) return false;
   cleanupRecoveryWrite(true);
-  if (!startTransfer(recoveryPayloadUrl, TransferKind::RecoveryImage)) return false;
+  if (!startRecoveryTransfer(recoveryArtifact->payloadUrl)) return false;
   constexpr size_t kFlashSectorSize = 4096;
-  const size_t eraseSize = (expectedRecoveryImageSize + kFlashSectorSize - 1) &
+  const size_t eraseSize = (recoveryArtifact->expectedImageSize + kFlashSectorSize - 1) &
                            ~(kFlashSectorSize - 1);
   if (eraseSize > recovery->size ||
       esp_partition_erase_range(recovery, 0, eraseSize) != ESP_OK) {
     cleanupClient();
+    freeGlobalCaStore();
     return false;
   }
   recoveryWritePartition = recovery;
@@ -803,6 +1070,7 @@ bool startRecoveryRequest() {
   if (mbedtls_sha256_starts_ret(&recoveryShaContext, 0) != 0) {
     cleanupClient();
     cleanupRecoveryWrite(true);
+    freeGlobalCaStore();
     return false;
   }
   recoveryBytesWritten = 0;
@@ -813,10 +1081,11 @@ bool startRecoveryRequest() {
 
 void finishRecoveryRequest() {
   uint8_t digest[32] = {};
-  if (!recoveryOtaActive || recoveryBytesWritten != expectedRecoveryImageSize ||
+  if (!recoveryOtaActive || !recoveryArtifact ||
+      recoveryBytesWritten != recoveryArtifact->expectedImageSize ||
       !recoveryShaActive ||
       mbedtls_sha256_finish_ret(&recoveryShaContext, digest) != 0 ||
-      std::memcmp(digest, expectedRecoverySha, sizeof(digest)) != 0) {
+      std::memcmp(digest, recoveryArtifact->expectedSha, sizeof(digest)) != 0) {
     scheduleRecoveryRetry("Recovery image verification failed", false);
     return;
   }
@@ -844,16 +1113,18 @@ void finishRecoveryRequest() {
     scheduleRecoveryRetry("Recovery validation failed", false);
     return;
   }
-  installedRecoverySequence = expectedRecoverySequence;
+  installedRecoverySequence = recoveryArtifact->expectedSequence;
+  recoveryArtifact.reset();
   snapshot.recoveryAvailable = true;
   savePersisted();
   studio::PartitionRecoveryJournalBackend backend;
   studio::RecoveryJournal journal(backend);
-  studio::RecoveryRecord record;
-  const bool recordLoaded = journal.load(record);
+  std::unique_ptr<studio::RecoveryRecord> record(
+      new (std::nothrow) studio::RecoveryRecord());
+  const bool recordLoaded = record && journal.load(*record);
   const studio::RecoveryInstallStep nextStep = recordLoaded
       ? studio::recoveryInstallStep(
-            record.operation, record.releaseSequence,
+            record->operation, record->releaseSequence,
             build_info::kReleaseSequence, true, true)
       : studio::RecoveryInstallStep::Finish;
   recoveryRefreshPending = false;
@@ -912,6 +1183,7 @@ void prepareRecoveryRefresh() {
     return;
   }
   journal.clear();
+  recoveryArtifact.reset();
   snapshot.recoveryUpdatePending = false;
   if (result == RecoveryManifestResult::Invalid) {
     recordCheckResult("Recovery metadata invalid");
@@ -932,91 +1204,102 @@ void finishCheck() {
   setMessage(Status::Available, "Update available");
 }
 
-void handleCompletedTransfer() {
+void handleCompletedCheckWorker(std::unique_ptr<CheckTaskContext> ctx) {
+  const bool wasCancelled = checkCancelPending ||
+      ctx->outcome == CheckTaskContext::Outcome::Cancelled;
+  checkCancelPending = false;
+  if (wasCancelled) {
+    releaseWifi();
+    operationKind = OperationKind::None;
+    return;
+  }
+  if (ctx->outcome == CheckTaskContext::Outcome::RedirectBlocked) {
+    fail("Update redirect was not allowed");
+    return;
+  }
+  if (ctx->outcome == CheckTaskContext::Outcome::NotFound) {
+    fail("No signed release published");
+    return;
+  }
+  if (ctx->outcome == CheckTaskContext::Outcome::ServerError) {
+    fail("Update server error");
+    return;
+  }
+  if (ctx->outcome == CheckTaskContext::Outcome::Timeout) {
+    fail("Update request timed out");
+    return;
+  }
+  if (ctx->outcome != CheckTaskContext::Outcome::Ok) {
+    FW_LOG.printf("[fw-update] transfer failed: %s (0x%x)\n",
+                  esp_err_to_name(ctx->lastErr),
+                  static_cast<unsigned>(ctx->lastErr));
+    fail("Network transfer failed");
+    return;
+  }
+  if (ctx->bundleMissing) {
+    FW_LOG.println("fw_update event=bundle_missing fallback=two_file");
+  }
+  if (ctx->usedBundle) {
+    size_t splitManifestLength = 0;
+    if (!studio::splitUpdateBundle(ctx->manifest, ctx->manifestLength,
+                                   splitManifestLength, ctx->signature,
+                                   sizeof(ctx->signature),
+                                   ctx->signatureLength)) {
+      fail("Update bundle malformed");
+      return;
+    }
+    ctx->manifestLength = splitManifestLength;
+    ctx->manifest[ctx->manifestLength] = '\0';
+  }
+  const ManifestResult result = parseVerifiedManifest(
+      ctx->manifest, ctx->manifestLength, ctx->signature, ctx->signatureLength);
+  if (result == ManifestResult::Invalid) {
+    fail("Update signature or target invalid");
+    return;
+  }
+  if (!ctx->usedBundle) {
+    const uint16_t tag = releaseSequenceTag(lastManifestSequence);
+    if (ctx->bundleMissing) {
+      // Remember which release lacked the bundle; skip the probe for it.
+      persisted.reserved = static_cast<uint16_t>(kFlagBundleUnavailable | (tag << 1));
+      savePersisted();
+    } else if ((persisted.reserved & kFlagBundleUnavailable) != 0 &&
+               static_cast<uint16_t>(persisted.reserved >> 1) != tag) {
+      // A different release is published now; it may ship the bundle.
+      persisted.reserved = 0;
+      savePersisted();
+    }
+  }
+  if (result == ManifestResult::Current) {
+    availableArtifact.reset();
+    persisted.availableSequence = 0;
+    recordCheckResult("Firmware is up to date");
+    policy.checked(millis(), true);
+    releaseWifi();
+    operationKind = OperationKind::None;
+    setMessage(Status::Idle, "Firmware is up to date");
+    return;
+  }
+  finishCheck();
+}
+
+void handleCompletedRecoveryTransfer() {
   const int code = esp_http_client_get_status_code(client);
-  const TransferKind finished = transferKind;
   char effectiveUrl[384] = {};
   const bool allowed = esp_http_client_get_url(
       client, effectiveUrl, sizeof(effectiveUrl)) == ESP_OK &&
       allowedEffectiveUrl(effectiveUrl);
   cleanupClient();
   if (!allowed) {
-    if (finished == TransferKind::RecoveryImage) {
-      scheduleRecoveryRetry("Recovery redirect was not allowed", false);
-    } else {
-      fail("Update redirect was not allowed");
-    }
-    return;
-  }
-  if (code == 404 && finished == TransferKind::Bundle) {
-    FW_LOG.println("fw_update event=bundle_missing fallback=two_file");
-    bundleMissingThisCheck = true;
-    manifestLength = 0;
-    if (!startTransfer(manifestUrl, TransferKind::Manifest)) {
-      fail("Could not start update check");
-    }
+    scheduleRecoveryRetry("Recovery redirect was not allowed", false);
     return;
   }
   if (code != 200) {
-    if (finished == TransferKind::RecoveryImage) {
-      scheduleRecoveryRetry(code == 404 ? "Recovery image was not published"
-                                         : "Recovery server error", true);
-    } else if (code == 404) {
-      fail("No signed release published");
-    } else {
-      fail("Update server error");
-    }
+    scheduleRecoveryRetry(code == 404 ? "Recovery image was not published"
+                                      : "Recovery server error", true);
     return;
   }
-  if (finished == TransferKind::RecoveryImage) {
-    finishRecoveryRequest();
-  } else if (finished == TransferKind::Manifest) {
-    if (!startTransfer(signatureUrl, TransferKind::Signature)) {
-      fail("Could not fetch signature");
-    }
-  } else if (finished == TransferKind::Bundle ||
-             finished == TransferKind::Signature) {
-    if (finished == TransferKind::Bundle) {
-      size_t splitManifestLength = 0;
-      if (!studio::splitUpdateBundle(manifest, manifestLength,
-                                     splitManifestLength, signature,
-                                     sizeof(signature), signatureLength)) {
-        fail("Update bundle malformed");
-        return;
-      }
-      manifestLength = splitManifestLength;
-      manifest[manifestLength] = '\0';
-    }
-    const ManifestResult result = parseVerifiedManifest();
-    if (result == ManifestResult::Invalid) {
-      fail("Update signature or target invalid");
-      return;
-    }
-    if (finished == TransferKind::Signature) {
-      const uint16_t tag = releaseSequenceTag(lastManifestSequence);
-      if (bundleMissingThisCheck) {
-        // Remember which release lacked the bundle; skip the probe for it.
-        persisted.reserved = static_cast<uint16_t>(kFlagBundleUnavailable | (tag << 1));
-        savePersisted();
-      } else if ((persisted.reserved & kFlagBundleUnavailable) != 0 &&
-                 static_cast<uint16_t>(persisted.reserved >> 1) != tag) {
-        // A different release is published now; it may ship the bundle.
-        persisted.reserved = 0;
-        savePersisted();
-      }
-      bundleMissingThisCheck = false;
-    }
-    if (result == ManifestResult::Current) {
-      persisted.availableSequence = 0;
-      recordCheckResult("Firmware is up to date");
-      policy.checked(millis(), true);
-      releaseWifi();
-      operationKind = OperationKind::None;
-      setMessage(Status::Idle, "Firmware is up to date");
-      return;
-    }
-    finishCheck();
-  }
+  finishRecoveryRequest();
 }
 
 bool selectRecoveryAndRestart() {
@@ -1026,8 +1309,7 @@ bool selectRecoveryAndRestart() {
   // The reset itself stops Wi-Fi. Deinitializing it here can race the tcpip
   // task while it is still processing disconnect and DHCP events.
   cleanupClient();
-  ownsWifi = false;
-  wifiShutdownPending = false;
+  studio::wifiArbiter().prepareForRestart();
   ESP.restart();
   return true;
 }
@@ -1050,6 +1332,8 @@ void FirmwareUpdateService::begin() {
   operationKind = OperationKind::None;
   recoveryRefreshPending = false;
   recoveryRefreshFailures = 0;
+  availableArtifact.reset();
+  recoveryArtifact.reset();
   cleanupRecoveryWrite(true);
   loadPersisted();
   // In async mode every poll without pending bytes logs an EAGAIN "error"
@@ -1111,9 +1395,10 @@ void FirmwareUpdateService::runEarlyRecoveryUpdate(
     if (callback != nullptr) callback(snapshot);
     if (snapshot.status == Status::Failed) {
       earlyRecoveryAttemptFailed = true;
-      while (wifiShutdownPending && millis() - wifiShutdownStarted <
-                 kWifiShutdownTimeoutMs) {
-        finishWifiShutdown(millis());
+      const uint32_t settleStart = millis();
+      while (studio::wifiArbiter().shutdownPending() &&
+             millis() - settleStart < kWifiShutdownTimeoutMs) {
+        studio::wifiArbiter().loop(millis());
         delay(5);
       }
       FW_LOG.printf("FW_UPDATE: minimal recovery updater failed: %s; free_heap=%u "
@@ -1129,7 +1414,29 @@ void FirmwareUpdateService::runEarlyRecoveryUpdate(
 
 void FirmwareUpdateService::loop() {
   const uint32_t now = millis();
-  finishWifiShutdown(now);
+  studio::wifiArbiter().loop(now);
+
+  if (activeCheckTask != nullptr) {
+    if (activeCheckTask->done.load(std::memory_order_acquire)) {
+      std::unique_ptr<CheckTaskContext> completed(activeCheckTask);
+      activeCheckTask = nullptr;
+      handleCompletedCheckWorker(std::move(completed));
+      return;
+    } else {
+      if (!runtimeIdle) {
+        activeCheckTask->cancelRequested.store(true, std::memory_order_release);
+        if (!checkCancelPending) {
+          checkCancelPending = true;
+          policy.deferStartup();
+          setMessage(Status::Deferred, "Update check deferred");
+        }
+      } else if (now - operationStarted >= kRequestTimeoutMs) {
+        activeCheckTask->cancelRequested.store(true, std::memory_order_release);
+      }
+      return;
+    }
+  }
+
   if (bootPending && now - bootValidationStarted >= kBootValidationMs) {
     if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
       studio::PartitionRecoveryJournalBackend backend;
@@ -1146,8 +1453,16 @@ void FirmwareUpdateService::loop() {
     }
   }
   if (snapshot.status == Status::Connecting) {
-    if (operationKind == OperationKind::RecoveryRefresh && !runtimeIdle) {
-      scheduleRecoveryRetry("Recovery update deferred", true);
+    if (!runtimeIdle) {
+      if (operationKind == OperationKind::RecoveryRefresh) {
+        scheduleRecoveryRetry("Recovery update deferred", true);
+      } else {
+        timeSyncStarted = false;
+        policy.deferStartup();
+        releaseWifi();
+        operationKind = OperationKind::None;
+        setMessage(Status::Deferred, "Update check deferred");
+      }
       return;
     }
     if (WiFi.status() == WL_CONNECTED) {
@@ -1165,7 +1480,11 @@ void FirmwareUpdateService::loop() {
       }
       if (time(nullptr) < 1700000000) {
         if (now - operationStarted >= kConnectTimeoutMs) {
-          fail("Secure time unavailable");
+          if (operationKind == OperationKind::RecoveryRefresh) {
+            scheduleRecoveryRetry("Secure time unavailable", true);
+          } else {
+            fail("Secure time unavailable");
+          }
         }
         return;
       }
@@ -1188,36 +1507,19 @@ void FirmwareUpdateService::loop() {
     return;
   }
   if (client != nullptr) {
-    if (!runtimeIdle && operationKind != OperationKind::RecoveryRefresh) {
-      policy.deferStartup();
-      releaseWifi();
-      operationKind = OperationKind::None;
-      setMessage(Status::Deferred, "Update check deferred");
-      return;
-    }
     static uint32_t lastHeapSampleMs = 0;
     if (now - lastHeapSampleMs >= 250) {
       lastHeapSampleMs = now;
       logHeap("perform");
     }
     const esp_err_t result = esp_http_client_perform(client);
-    if (result == ESP_OK) handleCompletedTransfer();
+    if (result == ESP_OK) handleCompletedRecoveryTransfer();
     else if (result != ESP_ERR_HTTP_EAGAIN && result != ESP_ERR_HTTP_CONNECTING) {
       FW_LOG.printf("[fw-update] transfer failed: %s (0x%x)\n",
                     esp_err_to_name(result), static_cast<unsigned>(result));
-      if (operationKind == OperationKind::RecoveryRefresh) {
-        scheduleRecoveryRetry("Recovery transfer failed", true);
-      } else {
-        fail("Network transfer failed");
-      }
-    } else if (now - operationStarted >=
-               (operationKind == OperationKind::RecoveryRefresh
-                    ? kRecoveryRequestTimeoutMs : kRequestTimeoutMs)) {
-      if (operationKind == OperationKind::RecoveryRefresh) {
-        scheduleRecoveryRetry("Recovery request timed out", true);
-      } else {
-        fail("Update request timed out");
-      }
+      scheduleRecoveryRetry("Recovery transfer failed", true);
+    } else if (now - operationStarted >= kRecoveryRequestTimeoutMs) {
+      scheduleRecoveryRetry("Recovery request timed out", true);
     }
     return;
   }
@@ -1240,9 +1542,11 @@ void FirmwareUpdateService::loop() {
   if (policy.immediateRequested() && runtimeIdle && !heapSafe) {
     setMessage(Status::Deferred, "Waiting for available memory");
   }
+  const bool autoCheckEnabled = studio::panelSettings().get().autoUpdateCheck;
   const bool checkEligible = runtimeIdle && heapSafe &&
       (automaticEligible || policy.immediateRequested());
-  if (policy.shouldCheck(now, checkEligible, snapshot.wifiConfigured)) {
+  if (policy.shouldCheck(now, checkEligible, snapshot.wifiConfigured,
+                         autoCheckEnabled)) {
     operationKind = OperationKind::Check;
     if (!beginWifi()) {
       operationKind = OperationKind::None;
@@ -1280,8 +1584,15 @@ void FirmwareUpdateService::checkNow(bool allowDisconnect) {
 }
 
 bool FirmwareUpdateService::installAvailable() {
-  if (!snapshot.updateAvailable || payloadUrl[0] == '\0' ||
-      expectedImageSize == 0 || manifestLength == 0 || signatureLength == 0) return false;
+  if (!snapshot.updateAvailable || !availableArtifact ||
+      availableArtifact->payloadUrl[0] == '\0' ||
+      availableArtifact->expectedImageSize == 0 ||
+      availableArtifact->manifestLength == 0 ||
+      availableArtifact->manifestLength > studio::kRecoveryManifestCapacity ||
+      availableArtifact->signatureLength == 0 ||
+      availableArtifact->signatureLength > studio::kRecoverySignatureCapacity) {
+    return false;
+  }
   std::unique_ptr<studio::RecoveryRecord> record(
       new (std::nothrow) studio::RecoveryRecord());
   if (!record) return false;
@@ -1292,10 +1603,12 @@ bool FirmwareUpdateService::installAvailable() {
   record->channel = static_cast<uint8_t>(
       studio::panelSettings().get().firmwareUpdateChannel);
   record->releaseSequence = snapshot.releaseSequence;
-  record->manifestLength = manifestLength;
-  record->signatureLength = signatureLength;
-  std::memcpy(record->manifest, manifest, manifestLength);
-  std::memcpy(record->signature, signature, signatureLength);
+  record->manifestLength = availableArtifact->manifestLength;
+  record->signatureLength = availableArtifact->signatureLength;
+  std::memcpy(record->manifest, availableArtifact->manifest,
+              availableArtifact->manifestLength);
+  std::memcpy(record->signature, availableArtifact->signature,
+              availableArtifact->signatureLength);
   if (!journal.save(*record)) return false;
   const RecoveryManifestResult result = parseRecoveryManifest(*record);
   const studio::RecoveryInstallStep nextStep = studio::recoveryInstallStep(
@@ -1309,6 +1622,7 @@ bool FirmwareUpdateService::installAvailable() {
   }
   snapshot.updateAvailable = false;
   snapshot.notificationPending = false;
+  availableArtifact.reset();
   if (nextStep == studio::RecoveryInstallStep::BootRecovery) {
     setMessage(Status::RebootPending, "Starting recovery");
     if (selectRecoveryAndRestart()) return true;
@@ -1320,14 +1634,16 @@ bool FirmwareUpdateService::installAvailable() {
     setMessage(Status::Failed, "Update is already installed");
     return false;
   }
+  const uint64_t targetRecoverySeq =
+      recoveryArtifact ? recoveryArtifact->expectedSequence : 0ULL;
   FW_LOG.printf("FW_UPDATE: updating recovery sequence=%llu before main sequence=%llu\n",
-                static_cast<unsigned long long>(expectedRecoverySequence),
+                static_cast<unsigned long long>(targetRecoverySeq),
                 static_cast<unsigned long long>(snapshot.releaseSequence));
   snapshot.recoveryUpdatePending = true;
   recoveryRefreshPending = true;
   recoveryRefreshFailures = 0;
   FW_LOG.printf("FW_UPDATE: restarting into minimal updater for recovery sequence=%llu\n",
-                static_cast<unsigned long long>(expectedRecoverySequence));
+                static_cast<unsigned long long>(targetRecoverySeq));
   if (restartMainForRecoveryUpdate()) return true;
   setMessage(Status::Failed, "Could not restart update service");
   return false;

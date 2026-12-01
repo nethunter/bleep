@@ -39,13 +39,21 @@ void promptRename(const char* initial, RenameDoneFn onDone,
 void closeRenamePrompt();
 bool renamePromptActive();
 
+// Displays a dismissible boot/system notice overlay (e.g. brownout, watchdog,
+// or recovered armed-scene notice). Passing nullptr or "" dismisses it.
+void showBootNotice(const char* text);
+
 #ifdef UI_SIMULATOR
 studio::InstanceId simDeviceAtDisplayIndex(size_t index);
 bool simAddDeviceAtListEnd();
 void simShowAddDevice();
 void simShowManage(studio::InstanceId instanceId);
 void simRequestManagedDisconnect();
+void simRequestManagedForget();
 void simRequestManagedRemove();
+void simShowPortalConfirmation();
+void simDismissPortalConfirmation();
+void simSetCutGuard(bool enabled);
 void simShowRename(studio::InstanceId instanceId);
 void simSubmitRename(const char* name);
 void simCancelRename();

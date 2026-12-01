@@ -117,4 +117,12 @@ bool ensureGattServices(NimBLEServer* server, GattServices& services) {
   return server->start();
 }
 
+void resetGattState() {
+#if CONFIG_DRIVER_PHONE_CAMERA || CONFIG_DRIVER_INSTA360
+  delete gHid;
+  gHid = nullptr;
+  gPhoneInput = nullptr;
+#endif
+}
+
 }  // namespace studio::camera_peripheral

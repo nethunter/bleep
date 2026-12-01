@@ -15,8 +15,12 @@ class BleNimbleBackend final : public IBleCentralBackend {
   bool startScan() override;
   void stopScan() override;
   bool scanRunning() const override;
+  bool setScanDuty(uint16_t intervalUnits, uint16_t windowUnits) override;
   bool createLink(LinkHandle link, uint16_t connectTimeoutMs) override;
   void destroyLink(LinkHandle link) override;
+  bool setPreferredConnectionParameters(
+      LinkHandle link, const ConnectionParameters& parameters) override;
+  void invalidateAttributeCache(LinkHandle link) override;
   bool connect(LinkHandle link, const Address& address,
                SecurityPolicy security) override;
   void disconnect(LinkHandle link) override;

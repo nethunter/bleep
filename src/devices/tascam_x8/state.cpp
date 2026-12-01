@@ -36,16 +36,24 @@ bool completeStopIfAlreadyStopped(TascamX8State& state) {
 
 void reduceFrame(TascamX8State& state, const ParsedFrame& frame) {
   const RecordEvent event = parseRecordEvent(frame);
+  const bool contradictedStart =
+      state.commandPending &&
+      state.recording == TascamX8State::Recording::Starting &&
+      event == RecordEvent::Stopped;
+  const bool contradictedStop =
+      state.commandPending &&
+      state.recording == TascamX8State::Recording::Stopping &&
+      event == RecordEvent::Started;
   if (event == RecordEvent::Started) {
     state.recording = TascamX8State::Recording::Recording;
     state.recordingConfirmed = true;
     state.commandPending = false;
-    state.lastCommandFailed = false;
+    state.lastCommandFailed = contradictedStop;
   } else if (event == RecordEvent::Stopped) {
     state.recording = TascamX8State::Recording::Stopped;
     state.recordingConfirmed = true;
     state.commandPending = false;
-    state.lastCommandFailed = false;
+    state.lastCommandFailed = contradictedStart;
   }
 }
 

@@ -42,15 +42,15 @@ replacements; partially superseded entries note the active correction inline.
 - **Decision:** Groups will expose only capabilities shared by all enabled members.
 
 ## ADR-008: Scenes are ordered and reversible
-- **Status:** Accepted (Start/Stop + waits implemented; `Parallel`, `Groups`, and execution journal remain Phase 6)
-- **Decision:** Scenes execute ordered actions and waits with deterministic reverse/inverse Stop generation by default (`ADR-037`).
+- **Status:** Accepted (Start/Stop, waits, parallel step waves, and RTC-noinit execution journal implemented; `Groups` remain Phase 6)
+- **Decision:** Scenes execute ordered actions and waits with deterministic reverse/inverse Stop generation by default (`ADR-037`). Consecutive `parallelSafe` actions targeting distinct devices batch into concurrent waves while preserving barriers at waits and duplicate targets; an `RTC_NOINIT_ATTR` execution journal (`SCJ1` + CRC) records armed scene state across unexpected resets.
 
 ## ADR-009: Administration is USB-only
 - **Status:** Superseded by ADR-011 — USB PPP/SLIP portal replaced by dedicated temporary Wi-Fi SoftAP / LAN Portal.
 
 ## ADR-010: Main-loop ownership
-- **Status:** Accepted
-- **Decision:** All frame parsing, state mutation, GATT writes, scene steps, and LVGL calls run in Arduino `loop()`; NimBLE/Wi-Fi callbacks only enqueue bounded bytes or flip flags.
+- **Status:** Accepted (clarified for bounded blocking-network workers)
+- **Decision:** All frame parsing, state mutation, GATT writes, scene steps, NVS writes, and LVGL calls run in Arduino `loop()`; NimBLE/Wi-Fi callbacks only enqueue bounded bytes or flip flags. **Addendum:** blocking lwIP DNS/TLS/HTTP I/O (OTA manifest checks and Home Assistant REST refreshes) may run on bounded short-lived FreeRTOS worker tasks that hand raw results back via mutex/queue/flags so `loop()` remains non-blocking and retains sole state/LVGL/GATT ownership.
 
 ## ADR-011: Administration uses a dedicated temporary AP mode
 - **Status:** Accepted
@@ -86,8 +86,8 @@ replacements; partially superseded entries note the active correction inline.
 - **Status:** Superseded by ADR-037 — replaced authored-Stop default with generated reverse/inverse Stop (Custom Stop remains an explicit override).
 
 ## ADR-020: Sequence runs hold concurrent device links
-- **Status:** Accepted (amended by ADR-022)
-- **Decision:** Opening a scene prepares targets concurrently (`Connecting` -> `Ready`, acquiring recorders -> lights -> cameras, with early HA start when heap allows), holds links across Start/armed/Stop, transfers intersection targets across scene switches without gaps, and fails fast (`Re-pair <device>`) on repeated pairing rejection. Short button press dispatches primary Start/Stop; long hold navigates Back.
+- **Status:** Accepted (amended by ADR-022 & shoot-hardening addendum)
+- **Decision:** Opening a scene prepares targets concurrently (`Connecting` -> `Ready`, acquiring recorders -> lights -> cameras, with early HA start when heap allows), holds links across Start/armed/Stop, transfers intersection targets across scene switches without gaps, and fails fast (`Re-pair <device>`) on repeated pairing rejection. Short button press dispatches primary Start/Stop; long hold navigates Back. **Addendum:** `RunningStop` is best-effort across all targets (never aborting on the first failure) and consults a per-step execution ledger so unstarted blind toggles are skipped; `IdleArmed`/`RunningStart` guards `Done`, `<`, and Back/Home holds behind a `"Still recording"` confirmation prompt; optional **Cut guard** requires a 2-tap or `500 ms` hold to cut; navigating Back from `Ready` to the Scenes list preserves held links for warm scene switching.
 
 ## ADR-021: One shared BLE central owns transport mechanics
 - **Status:** Accepted
@@ -95,7 +95,7 @@ replacements; partially superseded entries note the active correction inline.
 
 ## ADR-022: Protocol-ready device links persist in a bounded pool
 - **Status:** Accepted (ownerless-drop rule amended by ADR-025)
-- **Decision:** `ActiveInstancePool` retains up to `CONFIG_MAX_ACTIVE_INSTANCES` (8) logical sessions across navigation over up to `CONFIG_MAX_ACTIVE_LINKS` (4) physical BLE transport groups (`BleSlotKey`), evicting ownerless idle groups by LRU when capacity is full. Per ADR-025, an ownerless session that drops unexpectedly is deactivated rather than reconnecting in the background.
+- **Decision:** `ActiveInstancePool` retains up to `CONFIG_MAX_ACTIVE_INSTANCES` (12, per `ADR-034`) logical sessions across navigation over up to `CONFIG_MAX_ACTIVE_LINKS` (4) physical BLE transport groups (`BleSlotKey`). Eviction is priority-aware LRU (sleeping `retainWhileDisconnected` sessions before idle live links; never evicting owned sessions, pending commands, confirmed recordings, or active motor motion). Peripheral-only drivers hold a ref-counted radio lease (`BleCentral::retainRadio()`) decoupled from central link slots. Per `ADR-025`, an ownerless session that drops unexpectedly is deactivated after a bounded `7 s` transient-RF grace window rather than reconnecting indefinitely in the background.
 
 ## ADR-023: Bounded local Home Assistant entity client
 - **Status:** Experimental (mixed-scene 4-link BLE + HA Start/Stop verified; full domain/soak gate open)
@@ -106,8 +106,8 @@ replacements; partially superseded entries note the active correction inline.
 - **Decision:** Implement userspace Bluetooth Mesh PB-GATT (`0x1827`) + Mesh Proxy (`0x1828`) + AES-CMAC/CCM (`docs/protocols/system/bluetooth-mesh-core.md`) with 256-sequence block persistence (`SequenceAllocator`) and composition-driven vendor model binding (`docs/protocols/devices/aputure-sidus-mesh.md`). Generic OnOff (`0x1000`) is a shadow model used only for reachability, never emitter power.
 
 ## ADR-025: Battery-conscious runtime policy does not replace input protection
-- **Status:** Accepted (7-day hardware endurance gate open)
-- **Decision:** Default `+6 dBm` BLE TX power (`CONFIG_BLE_TX_POWER_DBM`), 40/100 scan bursts (4 s on / 1.5 s pause), 30–50 ms ready connection intervals, Wi-Fi modem sleep, continuous backlight (SPDT switch is sole power control), and no background reconnect for ownerless dropped links. Hardware assembly replaces CrowPanel D1 with an external 1N5819 (`hardware/README.md`).
+- **Status:** Accepted (7-day hardware endurance gate open; shoot-hardening addendum)
+- **Decision:** Default `+6 dBm` BLE TX power (`CONFIG_BLE_TX_POWER_DBM`), 40/100 scan bursts (4 s on / 1.5 s pause; boosted to 60/100 during interactive foreground/sequence connect waits), 30–50 ms ready connection intervals (`>= 5 s` supervision timeout), Wi-Fi modem sleep under a central ref-counted `WifiArbiter` (`WiFi.persistent(false)`, `WiFi.setAutoReconnect(false)`, two-phase `250 ms` settle before `WIFI_OFF`), continuous backlight by default with an opt-in screen auto-off timer (`PanelSettings::screenAutoOffSec`, default `0` = Always On; waking touch/button input is swallowed until release while radios and scenes stay live), and a bounded `7 s` transient-drop grace before ownerless deactivation. Hardware assembly replaces CrowPanel D1 with an external 1N5819 (`hardware/README.md`).
 
 ## ADR-026: Add-device pairing is transactional
 - **Status:** Accepted
@@ -141,8 +141,8 @@ replacements; partially superseded entries note the active correction inline.
 - **Decision:** Canonical `BLP-XXXXXXXXXXXX` derives from the 48-bit factory eFuse MAC; open setup AP uses `Bleep-Setup-XXXXX` (`WIFI:T:nopass;...`); missing mesh creates hardware-RNG keys; numeric DHCP IP is authoritative alongside `bleep.local`.
 
 ## ADR-034: Saved, bonded, logical-active, and linked capacity stay separate
-- **Status:** Accepted (4-link coexistence gate open)
-- **Decision:** Full profile supports 24 `DeviceRecord`s, 16 NimBLE bonds, 8 logical active instances, and 4 physical BLE links (`CONFIG_BT_NIMBLE_MAX_CONNECTIONS=4`). Devices list paginates 6 per page above 6 records.
+- **Status:** Accepted (4-link coexistence gate open; scaled for high-stakes shoots)
+- **Decision:** Full profile supports 24 `DeviceRecord`s, 16 NimBLE bonds, 12 logical active instances (`CONFIG_MAX_ACTIVE_INSTANCES=12`), 16 steps per scene (`CONFIG_MAX_SCENE_STEPS=16`, with compact `SceneStore` omitting deterministic generated Stop steps to preserve the 20 KiB NVS partition), and 4 physical BLE links (`CONFIG_BT_NIMBLE_MAX_CONNECTIONS=4`). Devices list paginates 6 per page above 6 records; `scrRun` switches to a 4x2 grid above 4 targets. **SDK constraint:** prebuilt Arduino-ESP32 ESP32-C3 `sdkconfig` leaves `CONFIG_MBEDTLS_CMAC_C` unset, so `CONFIG_BT_NIMBLE_CRYPTO_STACK_MBEDTLS=1` cannot be enabled without a custom ESP-IDF build.
 
 ## ADR-035: Compiled drivers are flash metadata until an instance is active
 - **Status:** Accepted
@@ -169,7 +169,7 @@ replacements; partially superseded entries note the active correction inline.
 
 ## ADR-041: Restore captured Aputure per-node power and prohibit command-as-poll
 - **Status:** Experimental (4-fixture unicast isolation gate open)
-- **Decision:** Send all ordinary Aputure `TurnOn`/`TurnOff`/`SetLightCct`/`SetLightRgb` commands to `node->unicastAddress` (`Power On` -> `100 ms` -> look for compound commands; corrective `Power Off` `100 ms` after look edits while Off). **Never** schedule `26 0E ... 0E` as polling (it is a group power-on command). Keep `0xC000` reserved for future explicit groups.
+- **Decision:** Send all ordinary Aputure `TurnOn`/`TurnOff`/`SetLightCct`/`SetLightRgb` commands to `node->unicastAddress` (`Power On` -> `100 ms` -> look for compound commands; corrective `Power Off` `100 ms` after look edits **only** when the fixture's Off state is known via `powerConfirmed || powerOptimistic`, never when power state is unknown). Any new dispatch cancels pending followups for that instance, and outbound proxy PDUs are paced at `30 ms`. **Never** schedule `26 0E ... 0E` as polling (it is a group power-on command). Keep `0xC000` reserved for future explicit groups.
 
 ## ADR-042: Mesh creation and light selection are transactional
 - **Status:** Accepted (two-panel physical selection gate open)
@@ -187,8 +187,8 @@ replacements; partially superseded entries note the active correction inline.
 - **Status:** Superseded by ADR-046 — dual `ota_0`/`ota_1` slots replaced by single large `ota_0` + fixed factory recovery.
 
 ## ADR-046: Firmware updates use fixed recovery and a post-Home startup check
-- **Status:** Accepted (endurance/tamper/power-loss gates open)
-- **Decision:** Partition schema 2 (`recovery` `0x10000/0x100000`, `journal` `0x110000/0x10000`, `ota_0` `0x120000/0x2D0000`). Home renders first; checks run 5 s post-boot (then 10 min idle, 24 h cadence) preferring single-request `bleep-update.bundle`, verify ECDSA P-256 manifests (`development`/`stable`), hand off installs via CRC-protected recovery journal, enforce a 10 s main health gate, and route Factory Reset through verified stable download before erasing NVS.
+- **Status:** Accepted (endurance/tamper/power-loss gates open; shoot-isolation addendum)
+- **Decision:** Partition schema 2 (`recovery` `0x10000/0x100000`, `journal` `0x110000/0x10000`, `ota_0` `0x120000/0x2D0000`). Home renders first; automatic checks run only when `PanelSettings::autoUpdateCheck` is enabled, `>= 30 s` have elapsed since `noteUserActivity()`, heap meets `>= 56 KB` free / `>= 40 KB` largest block, and the panel is idle on Home (aborting immediately if `!runtimeIdle` during `Status::Connecting`; manual checks still override). Checks offload blocking DNS/TLS to a bounded worker task, free the global CA store on completion, coordinate Wi-Fi through `WifiArbiter`, prefer single-request `bleep-update.bundle`, verify ECDSA P-256 manifests (`development`/`stable`), hand off installs via CRC-protected recovery journal (`8 KiB` erase), enforce a 10 s main health gate, and route Factory Reset through verified stable download before erasing NVS.
 
 ## ADR-047: Wi-Fi credentials can be configured directly in Settings
 - **Status:** Accepted (coexistence/cycle gate open)
@@ -207,6 +207,5 @@ replacements; partially superseded entries note the active correction inline.
 ## Open Decisions
 
 - Reliable Aputure Light state readback and explicit capability-safe Groups (`ADR-007`).
-- Execution-journal persistence (`ADR-008`) and `Parallel` scene steps (`Phase 6`).
 - Remaining Tascam X8 battery/media frames, Sony RMT-P1BT capture, Canon Wi-Fi/CCAPI, and Deity PR4 protocol.
 - Formal 7-day hardware battery-endurance and multi-panel soak sign-offs.

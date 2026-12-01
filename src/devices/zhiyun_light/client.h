@@ -16,6 +16,22 @@ class NimBLERemoteCharacteristic;
 
 namespace zhiyun_light {
 
+struct SharedGatewayCache {
+  void* nativeClient = nullptr;
+  uint32_t generation = 0xffffffffu;
+  void* writeCharacteristic = nullptr;
+  void* notifyCharacteristic = nullptr;
+  bool gatewayQueried = false;
+
+  void reset() {
+    nativeClient = nullptr;
+    generation = 0xffffffffu;
+    writeCharacteristic = nullptr;
+    notifyCharacteristic = nullptr;
+    gatewayQueried = false;
+  }
+};
+
 class ZhiyunLightClient : public studio::ble::BleCentralDelegate,
                    public studio::mesh::ProvisioningSender {
  public:
@@ -23,13 +39,19 @@ class ZhiyunLightClient : public studio::ble::BleCentralDelegate,
                 uint8_t addressType, const char* name, bool paired);
   bool activateShared(studio::InstanceId instanceId, const char* address,
                       uint8_t addressType, const char* name, bool paired);
-  bool attachShared(void* nativeClient, studio::ble::LinkHandle link);
+  bool attachShared(void* nativeClient, studio::ble::LinkHandle link,
+                    SharedGatewayCache* cache = nullptr,
+                    uint32_t generation = 0);
+  bool retrySharedInit(SharedGatewayCache* cache = nullptr);
   void detachShared();
   void deactivate();
   void loop();
 
   const ZhiyunLightState& state() const { return state_; }
   bool protocolReady() const;
+  bool busBusy() const;
+  bool hasQueuedCommand() const;
+  bool startQueuedCommand();
   bool setPower(bool on);
   bool setCct(uint16_t kelvin, uint8_t brightness,
               bool powerOnAfterLook = false);
@@ -70,6 +92,23 @@ class ZhiyunLightClient : public studio::ble::BleCentralDelegate,
     Refresh
   };
 
+  enum class PendingKind : uint8_t {
+    None,
+    Power,
+    Cct,
+    Rgb,
+    Refresh
+  };
+
+  struct PendingRequest {
+    PendingKind kind = PendingKind::None;
+    bool power = false;
+    bool powerOnAfterLook = false;
+    uint16_t kelvin = 5600;
+    uint8_t brightness = 0;
+    uint32_t rgb = 0;
+  };
+
   bool begin();
   bool beginShared();
   void prepareActivation(studio::InstanceId instanceId, const char* address,
@@ -96,16 +135,19 @@ class ZhiyunLightClient : public studio::ble::BleCentralDelegate,
   void finishInitialization();
   void markInitializationReady();
   bool beginPowerStage(bool on);
-  void noteBrightnessLimit(float actual);
+  bool executePower(bool on);
+  bool executeCct(uint16_t kelvin, uint8_t brightness, bool powerOnAfterLook);
+  bool executeRgb(uint32_t rgb, uint8_t brightness, bool powerOnAfterLook);
+  bool executeRefresh();
+  bool noteBrightnessLimit(float actual);
   void finishCommand(bool success, const char* error = nullptr);
   void markProtocolReady();
   void markProtocolFailed();
   uint16_t nextSequence();
   uint32_t verificationDelayMs() const {
     // Routed replies were measured ~70 ms after the read request, and a value
-    // that has not settled simply retries, so the old 750 ms was pure latency
-    // that pushed a compound look past the scene runner's action budget.
-    return sharedTransport_ ? 300u : 250u;
+    // that has not settled simply retries.
+    return sharedTransport_ ? 150u : 150u;
   }
   uint8_t selector() const { return routingSelector_; }
   const char* identityMarker() const;
@@ -145,6 +187,10 @@ class ZhiyunLightClient : public studio::ble::BleCentralDelegate,
   float previousBrightnessReadback_ = -1.0f;
   uint8_t timeoutRetries_ = 0;
   Operation operation_ = Operation::None;
+  PendingRequest pendingRequest_;
+  SharedGatewayCache* sharedCache_ = nullptr;
+  uint32_t sharedCacheGeneration_ = 0xffffffffu;
+  bool quickSharedProbe_ = false;
   uint8_t step_ = 0;
   bool desiredPower_ = false;
   bool powerOnAfterLook_ = false;

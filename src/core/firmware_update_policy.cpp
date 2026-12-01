@@ -26,12 +26,15 @@ void FirmwareUpdatePolicy::noteUserActivity(uint32_t nowMs) {
 void FirmwareUpdatePolicy::requestImmediate() { immediateRequested_ = true; }
 
 bool FirmwareUpdatePolicy::shouldCheck(uint32_t nowMs, bool runtimeIdle,
-                                       bool wifiConfigured) const {
+                                       bool wifiConfigured,
+                                       bool autoCheckEnabled) const {
   if (!wifiConfigured || !runtimeIdle) return false;
   if (immediateRequested_) return true;
+  if (!autoCheckEnabled) return false;
   if ((scheduleState_ == ScheduleState::StartupPending ||
        scheduleState_ == ScheduleState::DeferredByForeground) &&
-      reached(nowMs, startupDeadlineMs_)) {
+      reached(nowMs, startupDeadlineMs_) &&
+      reached(nowMs, lastActivityMs_ + kStartupInactivityMs)) {
     scheduleState_ = ScheduleState::StartupChecking;
     return true;
   }
