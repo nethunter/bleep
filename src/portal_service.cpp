@@ -64,6 +64,7 @@ void simSetWifiFeedback(Status status, const char* message) {
 #include "core/panel_identity.h"
 #include "core/preferences_store.h"
 #include "core/scene_service.h"
+#include "core/wifi_arbiter.h"
 #include "devices/home_assistant/protocol.h"
 #include "assets/portal_logo.h"
 #include "captive_dns_codec.h"
@@ -84,6 +85,7 @@ constexpr uint32_t kTimeoutMs = 10 * 60 * 1000;
 constexpr size_t kDiscoveryLimit = 24;
 constexpr size_t kWifiScanLimit = 16;
 constexpr uint32_t kWifiConnectTimeoutMs = 15000;
+constexpr uint32_t kStartupStationTimeoutMs = 10000;
 constexpr uint32_t kLanHandoffDelayMs = 8000;
 enum class WifiJoinState : uint8_t { Idle, Connecting, Connected, Failed };
 
@@ -135,11 +137,8 @@ CaptiveDnsServer* dnsServer = nullptr;
 Status currentStatus = Status::Inactive;
 uint32_t lastActivity = 0;
 bool lanMode = false;
-// Deferred radio power-off after stop(); see finishRadioOff().
-bool radioOffPending = false;
-uint32_t radioOffStartedMs = 0;
-constexpr uint32_t kRadioOffSettleMs = 250;
-constexpr uint32_t kRadioOffTimeoutMs = 2000;
+bool startupStaJoinPending = false;
+uint32_t startupStaJoinStarted = 0;
 bool switchToLanPending = false;
 bool exitPending = false;
 bool setupScanPending = false;
@@ -416,15 +415,27 @@ const char* validationMessage(studio::SceneValidationStatus status) {
   }
 }
 
-bool connectStation(const char* ssid, const char* password, bool keepAp) {
+void disconnectStationSafely() {
+  esp_netif_t* station = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+  if (station != nullptr) esp_netif_dhcpc_stop(station);
+  WiFi.disconnect(false, false);
+}
+
+bool beginAsyncStationJoin(const char* ssid, const char* password) {
   if (ssid == nullptr || ssid[0] == '\0') return false;
-  WiFi.mode(keepAp ? WIFI_AP_STA : WIFI_STA);
-  WiFi.begin(ssid, password != nullptr ? password : "");
-  const uint32_t started = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - started < 10000) {
-    delay(10);
+  if (!studio::wifiArbiter().acquire(studio::WifiOwner::Portal,
+                                     studio::WifiModeRequest::Station)) {
+    return false;
   }
-  return WiFi.status() == WL_CONNECTED;
+  WiFi.begin(ssid, password != nullptr ? password : "");
+  std::strncpy(activeSsid, ssid, sizeof(activeSsid) - 1);
+  activeSsid[sizeof(activeSsid) - 1] = '\0';
+  std::strncpy(portalUrl, "Connecting...", sizeof(portalUrl) - 1);
+  portalUrl[sizeof(portalUrl) - 1] = '\0';
+  startupStaJoinPending = true;
+  startupStaJoinStarted = millis();
+  setStatus(Status::Starting, "Joining studio Wi-Fi");
+  return true;
 }
 
 bool authHttp(HTTPClient& http, const String& url, const char* token) {
@@ -481,7 +492,17 @@ void handleWifiSave() {
   setStatus(Status::Testing, "Joining studio Wi-Fi");
   std::snprintf(wifiJoinMessage, sizeof(wifiJoinMessage), "Connecting to %s…",
                 pendingWifiSsid);
-  WiFi.mode(WIFI_AP_STA);
+  if (!studio::wifiArbiter().acquire(studio::WifiOwner::Portal,
+                                     studio::WifiModeRequest::ApStation)) {
+    wifiJoinState = WifiJoinState::Failed;
+    std::strncpy(wifiJoinMessage, "Could not start Wi-Fi connection",
+                 sizeof(wifiJoinMessage) - 1);
+    wifiJoinMessage[sizeof(wifiJoinMessage) - 1] = '\0';
+    setStatus(Status::Ready, "Wi-Fi failed - retry");
+    server->send(500, "application/json",
+                 "{\"error\":\"Could not start Wi-Fi connection\"}");
+    return;
+  }
   WiFi.begin(pendingWifiSsid, pendingWifiPassword);
   server->send(202, "application/json",
                "{\"state\":\"connecting\",\"message\":\"Connecting to Wi-Fi…\"}");
@@ -1099,11 +1120,15 @@ bool startCaptiveDns(IPAddress address) {
 bool startSetupAp() {
   MDNS.end();
   lanMode = false;
+  startupStaJoinPending = false;
   switchToLanPending = false;
   switchToLanAt = 0;
   wifiJoinState = WifiJoinState::Idle;
   std::strncpy(wifiJoinMessage, "Ready to connect", sizeof(wifiJoinMessage) - 1);
-  if (!WiFi.mode(WIFI_AP_STA)) return false;
+  if (!studio::wifiArbiter().acquire(studio::WifiOwner::Portal,
+                                     studio::WifiModeRequest::ApStation)) {
+    return false;
+  }
   delay(50);
   const IPAddress setupAddress(192, 168, 4, 1);
   const IPAddress setupMask(255, 255, 255, 0);
@@ -1114,7 +1139,7 @@ bool startSetupAp() {
   const IPAddress activeAddress = WiFi.softAPIP();
   if (!startServer(activeAddress) || !startCaptiveDns(activeAddress)) {
     destroyServer();
-    WiFi.softAPdisconnect(true);
+    WiFi.softAPdisconnect(false);
     return false;
   }
   lastSetupClientCount = 0xff;
@@ -1127,7 +1152,10 @@ bool startSetupAp() {
 bool beginSetupScan() {
   setupScanPending = false;
   wifiScanCount = 0;
-  WiFi.mode(WIFI_STA);
+  if (!studio::wifiArbiter().acquire(studio::WifiOwner::Portal,
+                                     studio::WifiModeRequest::Station)) {
+    return false;
+  }
   if (!wifi_scan::start()) return false;
   setupScanPending = true;
   setStatus(Status::Starting, "Scanning studio Wi-Fi");
@@ -1140,17 +1168,22 @@ void finishSetupScan() {
   cacheWifiScanResults(found);
   setupScanPending = false;
   if (!startSetupAp()) {
-    WiFi.mode(WIFI_OFF);
+    studio::wifiArbiter().release(studio::WifiOwner::Portal);
     setStatus(Status::Error, "Could not start Portal");
   }
 }
 
 bool startLanPortal() {
   lanMode = true;
+  startupStaJoinPending = false;
   switchToLanPending = false;
   switchToLanAt = 0;
-  WiFi.softAPdisconnect(true);
-  WiFi.mode(WIFI_STA);
+  if (!studio::wifiArbiter().acquire(studio::WifiOwner::Portal,
+                                     studio::WifiModeRequest::Station)) {
+    lanMode = false;
+    return false;
+  }
+  WiFi.softAPdisconnect(false);
   MDNS.end();
   if (MDNS.begin("bleep")) {
     MDNS.addService("http", "tcp", 80);
@@ -1159,10 +1192,20 @@ bool startLanPortal() {
                 WiFi.localIP().toString().c_str());
   if (!startServer(WiFi.localIP())) {
     MDNS.end();
+    lanMode = false;
     return false;
   }
   setStatus(Status::Ready, "LAN portal ready");
   return true;
+}
+
+void fallbackToSetupPortal() {
+  startupStaJoinPending = false;
+  disconnectStationSafely();
+  if (!beginSetupScan() && !startSetupAp()) {
+    studio::wifiArbiter().release(studio::WifiOwner::Portal);
+    setStatus(Status::Error, "Could not start Portal");
+  }
 }
 
 }  // namespace
@@ -1173,6 +1216,7 @@ bool begin() {
   studio::scenes().cancel();
   studio::devices().deactivateAll();
   exitPending = false;
+  startupStaJoinPending = false;
   std::snprintf(portalNonce, sizeof(portalNonce), "%08lX%08lX",
                 static_cast<unsigned long>(esp_random()),
                 static_cast<unsigned long>(esp_random()));
@@ -1187,20 +1231,14 @@ bool begin() {
   const studio::ConfigLoadStatus loaded = store.load(config);
   if (loaded != studio::ConfigLoadStatus::Corrupt && config.wifiConfigured &&
       config.wifiSsid[0] != '\0') {
-    setStatus(Status::Starting, "Joining studio Wi-Fi");
-    if (connectStation(config.wifiSsid, config.wifiPassword, false)) {
-      std::strncpy(activeSsid, config.wifiSsid, sizeof(activeSsid) - 1);
-      if (startLanPortal()) {
-        lastActivity = millis();
-        return true;
-      }
+    if (beginAsyncStationJoin(config.wifiSsid, config.wifiPassword)) {
+      lastActivity = millis();
+      return true;
     }
   }
 
-  WiFi.disconnect(true, false);
   if (!beginSetupScan() && !startSetupAp()) {
-    WiFi.softAPdisconnect(true);
-    WiFi.mode(WIFI_OFF);
+    studio::wifiArbiter().release(studio::WifiOwner::Portal);
     setStatus(Status::Error, "Could not start Portal");
     return false;
   }
@@ -1208,19 +1246,28 @@ bool begin() {
   return true;
 }
 
-void finishRadioOff(uint32_t now) {
-  if (!radioOffPending || now - radioOffStartedMs < kRadioOffSettleMs) return;
-  if (WiFi.status() == WL_CONNECTED &&
-      now - radioOffStartedMs < kRadioOffTimeoutMs) {
+void loop() {
+  const uint32_t now = millis();
+  studio::wifiArbiter().loop(now);
+  if (currentStatus == Status::Inactive || currentStatus == Status::Error) return;
+  if (startupStaJoinPending) {
+    const wl_status_t st = WiFi.status();
+    if (st == WL_CONNECTED && static_cast<uint32_t>(WiFi.localIP()) != 0) {
+      startupStaJoinPending = false;
+      touch();
+      if (!startLanPortal()) {
+        fallbackToSetupPortal();
+      }
+      return;
+    }
+    if (st == WL_NO_SSID_AVAIL || st == WL_CONNECT_FAILED ||
+        now - startupStaJoinStarted >= kStartupStationTimeoutMs) {
+      PORTAL_DEBUG_PORT.printf("portal startup sta failed status=%d\n",
+                               static_cast<int>(st));
+      fallbackToSetupPortal();
+    }
     return;
   }
-  WiFi.mode(WIFI_OFF);
-  radioOffPending = false;
-}
-
-void loop() {
-  finishRadioOff(millis());
-  if (currentStatus == Status::Inactive || currentStatus == Status::Error) return;
   if (setupScanPending) {
     finishSetupScan();
     return;
@@ -1284,18 +1331,16 @@ void loop() {
       static_cast<int32_t>(millis() - switchToLanAt) >= 0) {
     destroyServer();
     if (!startLanPortal()) {
-      WiFi.disconnect(true, false);
-      WiFi.mode(WIFI_OFF);
+      studio::wifiArbiter().release(studio::WifiOwner::Portal);
       setStatus(Status::Error, "LAN Portal failed");
       return;
     }
   }
   if (lanMode && WiFi.status() != WL_CONNECTED) {
     destroyServer();
-    WiFi.disconnect(true, false);
+    disconnectStationSafely();
     if (!startSetupAp()) {
-      WiFi.softAPdisconnect(true);
-      WiFi.mode(WIFI_OFF);
+      studio::wifiArbiter().release(studio::WifiOwner::Portal);
       setStatus(Status::Error, "Wi-Fi lost");
       return;
     }
@@ -1307,20 +1352,10 @@ void stop() {
   if (currentStatus == Status::Inactive) return;
   destroyServer();
   wifi_scan::cancel();
-  // Never deinitialize the driver in the same call that drops the station:
-  // the tcpip task still owes a DHCP release and sends it through the Wi-Fi
-  // driver (esp_netif_down -> dhcp_release_and_stop -> ieee80211_output),
-  // which faulted at a null driver pointer when Finish & Exit was pressed.
-  // Stop the DHCP client, disconnect, and let loop() power the radio off
-  // once the association is gone.
-  esp_netif_t* station = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-  if (station != nullptr) esp_netif_dhcpc_stop(station);
-  WiFi.disconnect(false, false);
-  WiFi.softAPdisconnect(false);
   MDNS.end();
-  radioOffPending = true;
-  radioOffStartedMs = millis();
+  studio::wifiArbiter().release(studio::WifiOwner::Portal);
   lanMode = false;
+  startupStaJoinPending = false;
   switchToLanPending = false;
   setupScanPending = false;
   portalScanPending = false;

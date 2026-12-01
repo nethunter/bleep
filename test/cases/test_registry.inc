@@ -102,5 +102,8 @@ int main(int, char**) {
   RUN_TEST(test_captive_dns_accepts_edns_and_handles_query_types);
   RUN_TEST(test_active_instance_pool_rejects_invalid_instance_id);
   RUN_TEST(test_transact_rolls_back_registry_on_mutation_failure);
+  RUN_TEST(test_wifi_arbiter_refcount_prevents_premature_off_and_cancels_settle);
+  RUN_TEST(test_firmware_update_policy_respects_user_activity_and_auto_check_toggle);
+  RUN_TEST(test_panel_settings_v3_shoot_preferences_and_v2_compatibility);
   return UNITY_END();
 }

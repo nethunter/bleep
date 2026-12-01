@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <new>
 
 #if !defined(UI_SIMULATOR) && !defined(WIFI_CONFIGURATION_NATIVE)
 #include <Arduino.h>
@@ -12,6 +13,7 @@
 #include <esp_heap_caps.h>
 
 #include "core/preferences_store.h"
+#include "core/wifi_arbiter.h"
 
 #if ARDUINO_USB_CDC_ON_BOOT
 #define WIFI_CONFIGURATION_DEBUG_PORT Serial0
@@ -40,8 +42,20 @@ bool validPassword(bool secure, const char* password) {
   return true;
 }
 
+bool WifiConfigurationService::ensureScanBuffer() {
+  if (networks_) return true;
+  networks_.reset(new (std::nothrow) Network[kMaximumNetworks]());
+  return networks_ != nullptr;
+}
+
+void WifiConfigurationService::releaseScanBuffer() {
+  networks_.reset();
+  snapshot_.networkCount = 0;
+}
+
 const Network* WifiConfigurationService::network(size_t index) const {
-  return index < snapshot_.networkCount ? &networks_[index] : nullptr;
+  return networks_ && index < snapshot_.networkCount ? &networks_[index]
+                                                     : nullptr;
 }
 
 bool WifiConfigurationService::active() const {
@@ -81,7 +95,10 @@ bool WifiConfigurationService::connect(size_t networkIndex, const char* password
   return true;
 }
 
-void WifiConfigurationService::cancel() { setStatus(Status::Idle, "Ready"); }
+void WifiConfigurationService::cancel() {
+  releaseScanBuffer();
+  setStatus(Status::Idle, "Ready");
+}
 
 bool WifiConfigurationService::forget() {
   snapshot_.configured = false;
@@ -99,6 +116,7 @@ void WifiConfigurationService::simSetSaved(const char* ssid) {
 }
 
 void WifiConfigurationService::simSetResults() {
+  if (!ensureScanBuffer()) return;
   networks_[0] = Network{};
   std::strncpy(networks_[0].ssid, "Studio-WiFi", sizeof(networks_[0].ssid) - 1);
   networks_[0].rssi = -42;
@@ -130,12 +148,8 @@ constexpr uint32_t kReleaseTimeoutMs = 2000;
 constexpr uint32_t kReleaseSettleMs = 300;
 constexpr uint32_t kScanTimeoutMs = 15000;
 constexpr uint32_t kConnectTimeoutMs = 15000;
-constexpr uint32_t kShutdownSettleMs = 250;
-constexpr uint32_t kShutdownTimeoutMs = 2000;
 constexpr uint32_t kMinimumFreeHeap = 48000;
 constexpr uint32_t kMinimumLargestBlock = 36000;
-
-bool radioOff() { return WiFi.getMode() == WIFI_OFF; }
 
 }  // namespace
 
@@ -152,13 +166,14 @@ void WifiConfigurationService::refreshSaved() {
 }
 
 void WifiConfigurationService::begin() {
+  releaseScanBuffer();
   snapshot_ = Snapshot{};
   refreshSaved();
 }
 
 bool WifiConfigurationService::requestScan() {
   if (active()) return false;
-  snapshot_.networkCount = 0;
+  releaseScanBuffer();
   snapshot_.selectedSsid[0] = '\0';
   setStatus(Status::WaitingForRelease, "Preparing Wi-Fi...");
   stateStarted_ = millis();
@@ -171,10 +186,17 @@ bool WifiConfigurationService::connect(size_t networkIndex, const char* password
   if (selected == nullptr || !validPassword(selected->secure, password)) return false;
   std::strncpy(snapshot_.selectedSsid, selected->ssid,
                sizeof(snapshot_.selectedSsid) - 1);
+  snapshot_.selectedSsid[sizeof(snapshot_.selectedSsid) - 1] = '\0';
   std::strncpy(pendingPassword_, password != nullptr ? password : "",
                sizeof(pendingPassword_) - 1);
+  pendingPassword_[sizeof(pendingPassword_) - 1] = '\0';
+  if (!studio::wifiArbiter().acquire(studio::WifiOwner::WifiConfig,
+                                     studio::WifiModeRequest::Station)) {
+    std::memset(pendingPassword_, 0, sizeof(pendingPassword_));
+    beginStop(Status::Failed, "Could not start Wi-Fi");
+    return false;
+  }
   WiFi.disconnect(false, false);
-  WiFi.mode(WIFI_STA);
   WiFi.begin(snapshot_.selectedSsid, pendingPassword_);
   setStatus(Status::Connecting, "Connecting to network...");
   stateStarted_ = millis();
@@ -183,10 +205,13 @@ bool WifiConfigurationService::connect(size_t networkIndex, const char* password
 
 void WifiConfigurationService::beginStop(Status finalStatus, const char* message) {
   wifi_scan::cancel();
-  WiFi.disconnect(false, false);
+  releaseScanBuffer();
+  std::memset(pendingPassword_, 0, sizeof(pendingPassword_));
+  studio::wifiArbiter().release(studio::WifiOwner::WifiConfig);
   afterStop_ = finalStatus;
   std::strncpy(afterStopMessage_, message != nullptr ? message : "",
                sizeof(afterStopMessage_) - 1);
+  afterStopMessage_[sizeof(afterStopMessage_) - 1] = '\0';
   setStatus(Status::Stopping, "Turning Wi-Fi off...");
   stateStarted_ = millis();
 }
@@ -214,20 +239,30 @@ bool WifiConfigurationService::forget() {
 
 void WifiConfigurationService::loop() {
   const uint32_t now = millis();
+  studio::wifiArbiter().loop(now);
   if (snapshot_.status == Status::WaitingForRelease) {
     const uint32_t elapsed = now - stateStarted_;
     if (elapsed < kReleaseSettleMs) return;
-    if (!radioOff() && elapsed < kReleaseTimeoutMs) return;
-    if (!radioOff()) {
-      WiFi.disconnect(true, false);
-      WiFi.mode(WIFI_OFF);
+    if (!studio::wifiArbiter().radioOff() && elapsed < kReleaseTimeoutMs) return;
+    if (studio::wifiArbiter().hasOtherOwner(studio::WifiOwner::WifiConfig)) {
+      setStatus(Status::Failed, "Wi-Fi is busy");
+      return;
     }
     if (ESP.getFreeHeap() < kMinimumFreeHeap ||
         heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < kMinimumLargestBlock) {
       setStatus(Status::Failed, "Not enough free memory to scan");
       return;
     }
-    WiFi.mode(WIFI_STA);
+    if (!ensureScanBuffer()) {
+      setStatus(Status::Failed, "Not enough free memory to scan");
+      return;
+    }
+    if (!studio::wifiArbiter().acquire(studio::WifiOwner::WifiConfig,
+                                       studio::WifiModeRequest::Station)) {
+      releaseScanBuffer();
+      setStatus(Status::Failed, "Could not start Wi-Fi");
+      return;
+    }
     const bool started = wifi_scan::start();
     WIFI_CONFIGURATION_DEBUG_PORT.printf(
         "wifi config scan started=%u free_heap=%u max_alloc=%u\n",
@@ -251,7 +286,7 @@ void WifiConfigurationService::loop() {
       }
       return;
     }
-    if (found < 0) {
+    if (found < 0 || !networks_) {
       WIFI_CONFIGURATION_DEBUG_PORT.printf(
           "wifi config scan result=%d elapsed_ms=%u\n", found,
           static_cast<unsigned>(now - stateStarted_));
@@ -321,9 +356,7 @@ void WifiConfigurationService::loop() {
     return;
   }
   if (snapshot_.status == Status::Stopping &&
-      (now - stateStarted_ >= kShutdownSettleMs &&
-       (WiFi.status() != WL_CONNECTED || now - stateStarted_ >= kShutdownTimeoutMs))) {
-    WiFi.mode(WIFI_OFF);
+      !studio::wifiArbiter().shutdownPending()) {
     setStatus(afterStop_, afterStopMessage_);
   }
 }

@@ -1,4 +1,5 @@
 #include "core/update_bundle.h"
+#include "core/wifi_arbiter.h"
 
 class MemoryRecoveryJournalBackend : public studio::IRecoveryJournalBackend {
  public:
@@ -244,4 +245,169 @@ void test_update_bundle_splits_manifest_and_base64_signature() {
   TEST_ASSERT_FALSE(studio::splitUpdateBundle(bundle, sizeof(bundle) - 1,
                                               manifestLength, tiny,
                                               sizeof(tiny), signatureLength));
+}
+
+void test_wifi_arbiter_refcount_prevents_premature_off_and_cancels_settle() {
+  using Action = studio::WifiArbiterState::Action;
+  using Owner = studio::WifiOwner;
+  using Mode = studio::WifiModeRequest;
+
+  studio::WifiArbiterState arbiter;
+  TEST_ASSERT_FALSE(arbiter.hasAnyOwner());
+  TEST_ASSERT_EQUAL_UINT8(0, arbiter.ownerCount());
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Action::None),
+                        static_cast<int>(arbiter.release(Owner::FirmwareUpdate, 100)));
+
+  // Two concurrent owners: releasing one must NOT tear down Wi-Fi while the
+  // second owner (Home Assistant) still holds a lease.
+  arbiter.acquire(Owner::FirmwareUpdate, Mode::Station);
+  arbiter.acquire(Owner::HomeAssistant, Mode::Station);
+  TEST_ASSERT_EQUAL_UINT8(2, arbiter.ownerCount());
+  TEST_ASSERT_TRUE(arbiter.hasOtherOwner(Owner::FirmwareUpdate));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Action::None),
+                        static_cast<int>(arbiter.release(Owner::FirmwareUpdate, 500)));
+  TEST_ASSERT_FALSE(arbiter.shutdownPending());
+  TEST_ASSERT_TRUE(arbiter.hasOwner(Owner::HomeAssistant));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Action::None),
+                        static_cast<int>(arbiter.tick(1000, false)));
+
+  // Releasing the last owner begins two-phase teardown (250 ms settle).
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Action::BeginTeardown),
+                        static_cast<int>(arbiter.release(Owner::HomeAssistant, 1000)));
+  TEST_ASSERT_TRUE(arbiter.shutdownPending());
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Action::None),
+                        static_cast<int>(arbiter.tick(1249, false)));
+
+  // Re-acquiring during the 250 ms settle window must cancel the pending
+  // WIFI_OFF so the new owner never loses its radio mid-association.
+  arbiter.acquire(Owner::HomeAssistant, Mode::Station);
+  TEST_ASSERT_FALSE(arbiter.shutdownPending());
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Action::None),
+                        static_cast<int>(arbiter.tick(1500, false)));
+
+  // Full teardown honors both settle window and connected-station grace up to
+  // the 2000 ms cap.
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Action::BeginTeardown),
+                        static_cast<int>(arbiter.release(Owner::HomeAssistant, 2000)));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Action::None),
+                        static_cast<int>(arbiter.tick(2250, true)));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Action::None),
+                        static_cast<int>(arbiter.tick(3999, true)));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Action::PowerOffRadio),
+                        static_cast<int>(arbiter.tick(4000, true)));
+  TEST_ASSERT_FALSE(arbiter.shutdownPending());
+
+  // AP+STA mode tracking falls back to STA cleanly on setMode/release.
+  arbiter.acquire(Owner::Portal, Mode::ApStation);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Mode::ApStation),
+                        static_cast<int>(arbiter.effectiveMode()));
+  TEST_ASSERT_TRUE(arbiter.setMode(Owner::Portal, Mode::Station));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Mode::Station),
+                        static_cast<int>(arbiter.effectiveMode()));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Action::BeginTeardown),
+                        static_cast<int>(arbiter.release(Owner::Portal, 5000)));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Action::PowerOffRadio),
+                        static_cast<int>(arbiter.tick(5250, false)));
+}
+
+void test_firmware_update_policy_respects_user_activity_and_auto_check_toggle() {
+  studio::FirmwareUpdatePolicy policy;
+  policy.begin(1000);
+
+  // User touch 10 s after boot must push out the startup check by 30 s.
+  policy.noteUserActivity(11000);
+  TEST_ASSERT_FALSE(policy.shouldCheck(
+      1000 + studio::FirmwareUpdatePolicy::kStartupDelayMs, true, true, true));
+  TEST_ASSERT_FALSE(policy.shouldCheck(
+      11000 + studio::FirmwareUpdatePolicy::kStartupInactivityMs - 1, true,
+      true, true));
+
+  // Disabling autoUpdateCheck blocks background check even after inactivity,
+  // while manual immediate check still runs.
+  TEST_ASSERT_FALSE(policy.shouldCheck(
+      11000 + studio::FirmwareUpdatePolicy::kStartupInactivityMs, true, true,
+      false));
+  policy.requestImmediate();
+  TEST_ASSERT_TRUE(policy.shouldCheck(
+      11000 + studio::FirmwareUpdatePolicy::kStartupInactivityMs, true, true,
+      false));
+  policy.checked(11000 + studio::FirmwareUpdatePolicy::kStartupInactivityMs,
+                 true);
+
+  // Periodic 24h check is also suppressed when autoUpdateCheck is disabled.
+  const uint32_t nextDay =
+      11000 + studio::FirmwareUpdatePolicy::kStartupInactivityMs +
+      studio::FirmwareUpdatePolicy::kCheckIntervalMs;
+  TEST_ASSERT_FALSE(policy.shouldCheck(nextDay, true, true, false));
+  TEST_ASSERT_TRUE(policy.shouldCheck(nextDay, true, true, true));
+
+  // DeferredByForeground also respects user activity on return to Home.
+  studio::FirmwareUpdatePolicy deferred;
+  deferred.begin(0);
+  deferred.deferStartup();
+  deferred.noteUserActivity(25000);
+  TEST_ASSERT_FALSE(deferred.shouldCheck(
+      studio::FirmwareUpdatePolicy::kStartupDelayMs, true, true, true));
+  TEST_ASSERT_FALSE(deferred.shouldCheck(
+      25000 + studio::FirmwareUpdatePolicy::kStartupInactivityMs - 1, true,
+      true, true));
+  TEST_ASSERT_TRUE(deferred.shouldCheck(
+      25000 + studio::FirmwareUpdatePolicy::kStartupInactivityMs, true, true,
+      true));
+}
+
+void test_panel_settings_v3_shoot_preferences_and_v2_compatibility() {
+  // Existing v2 golden blob loads with safe shoot-preference defaults.
+  const uint8_t v2Panel[] = {
+      0x50, 0x53, 0x45, 0x54, 0x02, 0x00,
+      0x01, 0x00, 0xbe, 0x5a, 0x62, 0x22};
+  MemoryBackend v2Backend;
+  v2Backend.seed(v2Panel, sizeof(v2Panel));
+  studio::PanelSettingsStore v2Store(v2Backend);
+  studio::PanelSettings loadedV2;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ConfigLoadStatus::Loaded),
+                        static_cast<int>(v2Store.load(loadedV2)));
+  TEST_ASSERT_TRUE(loadedV2.hapticEnabled);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::FirmwareUpdateChannel::Stable),
+                        static_cast<int>(loadedV2.firmwareUpdateChannel));
+  TEST_ASSERT_TRUE(loadedV2.autoUpdateCheck);
+  TEST_ASSERT_FALSE(loadedV2.cutGuard);
+  TEST_ASSERT_EQUAL_UINT16(0, loadedV2.screenAutoOffSec);
+
+  // Round-trip non-default v3 fields via PanelSettingsService + rollback.
+  MemoryBackend backend;
+  studio::PanelSettingsService service(backend);
+  TEST_ASSERT_TRUE(service.begin());
+  TEST_ASSERT_TRUE(service.get().autoUpdateCheck);
+  TEST_ASSERT_FALSE(service.get().cutGuard);
+  TEST_ASSERT_EQUAL_UINT16(0, service.get().screenAutoOffSec);
+
+  TEST_ASSERT_TRUE(service.setAutoUpdateCheck(false));
+  TEST_ASSERT_TRUE(service.setCutGuard(true));
+  TEST_ASSERT_TRUE(service.setScreenAutoOffSec(300));
+  TEST_ASSERT_FALSE(service.get().autoUpdateCheck);
+  TEST_ASSERT_TRUE(service.get().cutGuard);
+  TEST_ASSERT_EQUAL_UINT16(300, service.get().screenAutoOffSec);
+
+  studio::PanelSettingsStore store(backend);
+  studio::PanelSettings restored;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ConfigLoadStatus::Loaded),
+                        static_cast<int>(store.load(restored)));
+  TEST_ASSERT_FALSE(restored.autoUpdateCheck);
+  TEST_ASSERT_TRUE(restored.cutGuard);
+  TEST_ASSERT_EQUAL_UINT16(300, restored.screenAutoOffSec);
+
+  backend.failWrites = true;
+  TEST_ASSERT_FALSE(service.setCutGuard(false));
+  TEST_ASSERT_TRUE(service.get().cutGuard);
+  TEST_ASSERT_FALSE(service.setScreenAutoOffSec(60));
+  TEST_ASSERT_EQUAL_UINT16(300, service.get().screenAutoOffSec);
+  backend.failWrites = false;
+
+  backend.corruptLastByte();
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::ConfigLoadStatus::Corrupt),
+                        static_cast<int>(store.load(restored)));
+  TEST_ASSERT_TRUE(restored.autoUpdateCheck);
+  TEST_ASSERT_FALSE(restored.cutGuard);
+  TEST_ASSERT_EQUAL_UINT16(0, restored.screenAutoOffSec);
 }
