@@ -7,7 +7,7 @@ latest 5 session entries here; complete historical logs live in Git history.
 ## Current Baseline
 
 - **Firmware version:** `0.3.6` (`custom_firmware_version` in [platformio.ini](../platformio.ini))
-- **Git base:** `main` (high-stakes shoot hardening + `feat/protocol-dump-fixes` merged `--no-ff`)
+- **Git base:** `main` (high-stakes shoot hardening, `feat/protocol-dump-fixes`, `camera_trigger_power_on`, and `default_light_look_sequence` merged `--no-ff`)
 - **Target hardware:** CrowPanel 1.28" ESP32-C3 (`bleep` on `ota_0`, fixed `bleep_recovery` via `partitions/bleep_recovery.csv`)
 
 ## Latest Verified Build, Test & Memory Snapshot
@@ -15,13 +15,13 @@ latest 5 session entries here; complete historical logs live in Git history.
 | Check / Environment | Result | Notes & Measurements |
 | --- | --- | --- |
 | `platformio test -e native` | **PASSED (128/128)** | Protocol, mesh, registry, scene, Wi-Fi arbiter, BLE, BM8563 RTC, screen auto-off, reset diagnostics, default light look cache |
-| `platformio run -e ui_sim` + `.pio/build/ui_sim/program` | **PASSED** | Full 240x240 screenshot traversal + look-default regressions; 64 KiB LVGL heap (`45,544 B` free, `31%` used, `13,108 B` peak) |
-| `tools/run_protocol_labs.py` | **PASSED (10/10)** | From `main` baseline (`gopro_lab` `5/5`, `insta360_lab` `5/5`; unchanged in this branch) |
-| `scripts/test_firmware_update_tools.py` | **PASSED (7/7)** | From `main` baseline (signed manifest, rollback, and layout checks; unchanged in this branch) |
-| `scripts/check_repository_artifacts.py` | **PASSED** | Zero forbidden artifacts or private host paths; manual PDFs unchanged |
-| `platformio run -e bleep` | **PASSED** | ESP32-C3 (`44.6%` RAM: `146,012 B` / `327,680 B`; `71.6%` flash: `2,110,440 B` / `2,949,120 B`) |
-| `platformio run -e bleep_recovery` | **PASSED** | From `main` baseline (`12.7%` RAM: `41,564 B`; `87.9%` flash: `922,016 B`; unchanged in this branch) |
-| `platformio run -e bleep -t upload` | **Not run** | Git worktree (hardware flash requires explicit user approval) |
+| `platformio run -e ui_sim` + `.pio/build/ui_sim/program` | **PASSED** | Full 240x240 screenshot traversal + camera wake & look-default regressions; 64 KiB LVGL heap (`45,552 B` free, `31%` used, `13,108 B` peak) |
+| `tools/run_protocol_labs.py` | **PASSED (10/10)** | From `feat/protocol-dump-fixes` baseline (`gopro_lab` `5/5`, `insta360_lab` `5/5`; unchanged) |
+| `scripts/test_firmware_update_tools.py` | **PASSED (7/7)** | From `feat/protocol-dump-fixes` baseline (signed manifest, rollback, and layout checks; unchanged) |
+| `scripts/check_repository_artifacts.py` | **PASSED** | Zero forbidden artifacts or private host paths (`435` tracked files); manual PDFs unchanged |
+| `platformio run -e bleep` | **PASSED** | ESP32-C3 (`44.6%` RAM: `146,020 B` / `327,680 B`; `71.6%` flash: `2,110,250 B` / `2,949,120 B`) |
+| `platformio run -e bleep_recovery` | **PASSED** | From `main` baseline (`12.7%` RAM: `41,564 B`; `87.9%` flash: `922,016 B`; unchanged) |
+| `platformio run -e bleep -t upload` | **PASSED** | Flashed `ota_0` (`2,269,632 B`, `1,318,548` compressed) on `/dev/cu.usbserial-211240` (`ESP32-C3` MAC `94:a9:90:57:ab:80`) |
 
 ## Open Hardware Verification Gates
 
@@ -47,11 +47,17 @@ See [Device support](device-support.md) and each spec under `docs/protocols/devi
 
 ## Recent Sessions
 
+### Camera Power-On From Trigger Button (`camera_trigger_power_on`)
+
+- **Wake-on-trigger (`src/devices/canon_ble/ui.cpp`, `src/devices/gopro/ui.cpp`, `src/devices/insta360/ui.cpp`):** Routed both the physical Action Button short press and the primary on-screen trigger button to enqueue `CameraPowerOn` (without auto-recording) when a wakeable camera is powered off or asleep, presenting an enabled `"TURN ON"` (or `"RETRY"` after a failed Insta360 wake) control while keeping unpaired Insta360 onboarding non-wakeable.
+- **Distinct power-on styling (`src/ui/recorder_shell.*`):** Added `recorder_shell::ActionStyle::PowerOn` with a cyan ring (`0x35C7F2`), dark fill (`0x132A3A`), and `LV_SYMBOL_POWER` icon on Montserrat builds so the wake control is visually distinct from the record button.
+- **Verification:** Merged alongside `default_light_look_sequence`; `native` (`128/128`), `ui_sim` (`45,552 B` free LVGL heap with physical & on-screen wake checks), `scripts/check_repository_artifacts.py`, `bleep` (`146,020 B` RAM / `2,110,250 B` flash), and USB flash upload to `/dev/cu.usbserial-211240` all passed.
+
 ### Default Sequence Light Look From Device Screen (`default_light_look_sequence`)
 
 - **Core look cache (`src/core/device_types.h`, `src/core/device_manager.*`):** Added `LightLook` and an in-RAM `DeviceManager::rememberLightLook()` / `defaultLightLook()` cache that remembers each light's device-screen look across retained-pool eviction and `deactivateAll()`, falls back to confirmed/optimistic live `lightControlState()` when uncached, and clears on `remove()`, `clearPairing()`, and `cancelPendingAdd()`.
 - **UI & Portal (`src/ui/light_control.cpp`, `src/ui/picker_shell.*`, `src/portal_service.cpp`, `src/portal_assets.h`, `docs/scenes.md`, `docs/decisions.md`):** Updated `light_control_ui` to record and restore exact HSV/CCT looks (flushing dirty edits on quick exit), seeded new sequence light steps in `picker_shell` from `defaultLightLook()` (preserving mode and values, falling back to `5600 K` / `50%` / `0` tint when unset), and exposed `default_look` in Portal `/api/devices` and the sequence step dialog.
-- **Verification:** `native` (`128/128`), `ui_sim` (`45,544 B` free LVGL heap + 4 look-default regressions), `scripts/check_repository_artifacts.py`, and `bleep` (`146,012 B` RAM / `2,110,440 B` flash) all passed.
+- **Verification:** `native` (`128/128`), `ui_sim` (`45,552 B` free LVGL heap + 4 look-default regressions), `scripts/check_repository_artifacts.py`, and `bleep` (`146,020 B` RAM / `2,110,250 B` flash) all passed after merge.
 
 ### Insta360 & Canon Protocol Dump Alignment + Auto-Naming (`feat/protocol-dump-fixes`)
 
@@ -71,8 +77,4 @@ See [Device support](device-support.md) and each spec under `docs/protocols/devi
 - **Codebase & assets:** Deleted dead files (`src/core/factory_reset.{h,cpp}`, `recovery/sim.cpp`, `tools/mesh_lab/mixed_light_cycle.py`, 9 unreferenced images in `website/assets/`), removed unused methods/constants across `src/`, `sim/`, and `test/`, gated `LV_FONT_ROBOTO_12` + disabled unused LVGL widgets (`LIST`, `KEYBOARD`, `MSGBOX`) in [lv_conf.h](../include/lv_conf.h), and removed the hazardous `26 0E` group power-on command (`vendor-power-get` / `vendor-power-soak`) from `tools/mesh_lab/mesh_probe.py`.
 - **Protocol & RE docs:** Reorganized `docs/protocols/` into `guides/`, `system/` (including shared `bluetooth-mesh-core.md`), and `devices/` (12 canonical device specs — adding 6 previously missing protocols, unifying Zhiyun and Insta360, resolving Aputure `26 0E`/unicast contradictions, and stripping private local paths while preserving all SHA-256 capture hashes and vectors).
 - **Core docs & checks:** Consolidated [decisions.md](decisions.md) (`ADR-001`..`ADR-049` intact), [architecture.md](architecture.md), [device-support.md](device-support.md), [scenes.md](scenes.md), [implementation-roadmap.md](implementation-roadmap.md), and replaced the 6,679-line append-only `docs/progress.md` with this live snapshot. Left `docs/manual/manual.md` and manual PDFs untouched.
-- **Verification:** `native` (`102/102`), `ui_sim` screenshot traversal, `run_protocol_labs.py` (`8/8`), `test_firmware_update_tools.py` (`7/7`), `check_repository_artifacts.py`, Markdown link checks, `bleep` (`147,220 B` RAM / `2,050,738 B` flash), `bleep_recovery` compile (`41,564 B` RAM / `921,782 B` flash), and USB flash upload of `bleep` to `ota_0` all succeeded.
-
-### 2026-09-07 (`0.3.6` baseline @ `5ad1f8b`)
-
-- Completed September website performance & accessibility pass (`modern-web-guidance` audit, deferred Three.js/STL import, fixed preview height, keyboard/screen-reader improvements, live deploy verified at `https://bleep.hml.tech`) and confirmed `bleep` compiled at `147,116 B` RAM / `2,034,684 B` flash. Older session logs are preserved in Git history.
+- **Verification:** `native` (`102/102`), `ui_sim` screenshot traversal, `run_protocol_labs.py` (`8/8`), `test_firmware_update_tools.py` (`7/7`), `check_repository_artifacts.py`, Markdown link checks, `bleep` (`147,220 B` RAM / `2,050,738 B` flash), `bleep_recovery` compile (`41,564 B` RAM / `921,782 B` flash), and USB flash upload of `bleep` to `ota_0` all succeeded. Older session logs are preserved in Git history.
