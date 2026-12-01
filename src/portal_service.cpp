@@ -316,6 +316,23 @@ void serializeDevice(JsonObject out, const studio::DeviceRecord& record) {
             "set_light_cct_and_on", "Set look + On (CCT)", profile);
   addAction(actions, studio::CommandType::SetLightRgbAndOn,
             "set_light_rgb_and_on", "Set look + On (RGB)", profile);
+  studio::LightLook defaultLook;
+  if (hasColor &&
+      studio::devices().defaultLightLook(record.instanceId, defaultLook)) {
+    JsonObject look = out["default_look"].to<JsonObject>();
+    const bool supportsRgb =
+        (profile.capabilities &
+         studio::capabilityBit(studio::Capability::SetLightRgb)) != 0;
+    const bool supportsTint =
+        (profile.capabilities &
+         studio::capabilityBit(studio::Capability::SetLightTint)) != 0;
+    look["mode"] = (defaultLook.rgbMode && supportsRgb) ? "rgb" : "cct";
+    look["kelvin"] = defaultLook.kelvin;
+    look["brightness"] = defaultLook.cctBrightness;
+    look["tint"] = supportsTint ? defaultLook.tintPermille : 0;
+    look["rgb"] = defaultLook.rgb & 0xffffff;
+    look["rgb_brightness"] = defaultLook.rgbBrightness;
+  }
 }
 
 const char* commandId(studio::CommandType command) {

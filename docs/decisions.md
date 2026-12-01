@@ -162,7 +162,7 @@ replacements; partially superseded entries note the active correction inline.
 
 ## ADR-039: Light controls and sequence looks are capability-driven and per target
 - **Status:** Accepted (reconciled with ADR-041)
-- **Decision:** Shared `light_control_ui` exposes only supported capabilities (`Aputure` CCT/tint/RGB, `X100` CCT, `X60RGB` CCT/RGB, `HA` power). Scenes add `SetLightCctAndOn` / `SetLightRgbAndOn` (**Set look + On**, defaulted to 5600 K, 50%, neutral tint, with live debounced preview on edit).
+- **Decision:** Shared `light_control_ui` exposes only supported capabilities (`Aputure` CCT/tint/RGB, `X100` CCT, `X60RGB` CCT/RGB, `HA` power). Scenes add `SetLightCctAndOn` / `SetLightRgbAndOn` (**Set look + On**, defaulted to each light's last device-screen look when configured or `5600 K`, `50%`, neutral tint otherwise, with live debounced preview on edit).
 
 ## ADR-040: Ordinary Aputure controls must never expose mesh-wide power
 - **Status:** Superseded by ADR-041 — historical safety lock before Studio Lighter unicast power payloads were restored.

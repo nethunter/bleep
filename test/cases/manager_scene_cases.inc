@@ -2608,3 +2608,112 @@ void test_early_network_policy_is_throttled_to_250ms_and_retained_ha_protected()
   TEST_ASSERT_TRUE(devices.ownedBy(haId, studio::ConnectionOwner::Sequence));
   scenes.cancel();
 }
+
+void test_device_manager_remembers_and_resolves_default_light_look() {
+  MemoryBackend deviceBackend;
+  FakeDriver aputure(studio::DriverId::AputureLight);
+  aputure.hasLightControlState = true;
+  aputure.lightState.available = true;
+  aputure.lightState.supportsPower = true;
+  aputure.lightState.supportsCct = true;
+  aputure.lightState.supportsRgb = true;
+  aputure.lightState.supportsTint = true;
+  aputure.lightState.quality = studio::StateQuality::Unknown;
+  aputure.lightState.kelvin = 5600;
+  aputure.lightState.cctBrightness = 50;
+
+  studio::DeviceDriver* drivers[] = {&aputure};
+  studio::DeviceManager devices(deviceBackend, drivers, 1);
+  TEST_ASSERT_TRUE(devices.begin());
+
+  studio::InstanceId lightA = studio::kInvalidInstanceId;
+  studio::InstanceId lightB = studio::kInvalidInstanceId;
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(devices.add(studio::DriverId::AputureLight, "Key", lightA)));
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(devices.add(studio::DriverId::AputureLight, "Fill", lightB)));
+
+  studio::LightLook look;
+  // Missing / inactive / unknown-quality light returns false.
+  TEST_ASSERT_FALSE(devices.defaultLightLook(999, look));
+  TEST_ASSERT_FALSE(devices.defaultLightLook(lightA, look));
+  TEST_ASSERT_TRUE(devices.acquire(lightA, studio::ConnectionOwner::Foreground));
+  TEST_ASSERT_FALSE(devices.defaultLightLook(lightA, look));
+
+  // Confirmed/optimistic live state acts as fallback when no remembered look exists.
+  aputure.lightState.quality = studio::StateQuality::Confirmed;
+  aputure.lightState.kelvin = 4300;
+  aputure.lightState.tintPermille = -120;
+  aputure.lightState.cctBrightness = 72;
+  aputure.lightState.rgbMode = true;
+  aputure.lightState.rgb = 0x112233;
+  aputure.lightState.rgbBrightness = 38;
+  TEST_ASSERT_TRUE(devices.defaultLightLook(lightA, look));
+  TEST_ASSERT_TRUE(look.rgbMode);
+  TEST_ASSERT_FALSE(look.hasRgbHsv);
+  TEST_ASSERT_EQUAL_UINT16(4300, look.kelvin);
+  TEST_ASSERT_EQUAL_INT16(-120, look.tintPermille);
+  TEST_ASSERT_EQUAL_UINT8(72, look.cctBrightness);
+  TEST_ASSERT_EQUAL_UINT8(38, look.rgbBrightness);
+  TEST_ASSERT_EQUAL_HEX32(0x112233, look.rgb);
+
+  // Remembered look overrides live state, clamps bounds, and survives deactivation.
+  studio::LightLook rememberedA;
+  rememberedA.rgbMode = true;
+  rememberedA.hasRgbHsv = true;
+  rememberedA.kelvin = 3200;
+  rememberedA.tintPermille = 1500;
+  rememberedA.cctBrightness = 150;
+  rememberedA.rgbBrightness = 44;
+  rememberedA.rgbHue = 400;
+  rememberedA.rgbSaturation = 120;
+  rememberedA.rgb = 0xff0044ff;
+  devices.rememberLightLook(lightA, rememberedA);
+
+  studio::LightLook rememberedB;
+  rememberedB.rgbMode = false;
+  rememberedB.kelvin = 6000;
+  rememberedB.cctBrightness = 25;
+  devices.rememberLightLook(lightB, rememberedB);
+
+  devices.release(lightA, studio::ConnectionOwner::Foreground);
+  devices.deactivateAll();
+  TEST_ASSERT_FALSE(devices.isActive(lightA));
+  TEST_ASSERT_TRUE(devices.defaultLightLook(lightA, look));
+  TEST_ASSERT_TRUE(look.rgbMode);
+  TEST_ASSERT_TRUE(look.hasRgbHsv);
+  TEST_ASSERT_EQUAL_UINT16(3200, look.kelvin);
+  TEST_ASSERT_EQUAL_INT16(1000, look.tintPermille);
+  TEST_ASSERT_EQUAL_UINT8(100, look.cctBrightness);
+  TEST_ASSERT_EQUAL_UINT8(44, look.rgbBrightness);
+  TEST_ASSERT_EQUAL_UINT16(40, look.rgbHue);
+  TEST_ASSERT_EQUAL_UINT8(100, look.rgbSaturation);
+  TEST_ASSERT_EQUAL_HEX32(0x000044ff, look.rgb);
+
+  // clearPairing and remove clear only the targeted instance.
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::RegistryStatus::Ok),
+                        static_cast<int>(devices.clearPairing(lightA)));
+  aputure.lightState.quality = studio::StateQuality::Unknown;
+  TEST_ASSERT_FALSE(devices.defaultLightLook(lightA, look));
+  TEST_ASSERT_TRUE(devices.defaultLightLook(lightB, look));
+  TEST_ASSERT_EQUAL_UINT16(6000, look.kelvin);
+  TEST_ASSERT_EQUAL_UINT8(25, look.cctBrightness);
+
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::RegistryStatus::Ok),
+                        static_cast<int>(devices.remove(lightB)));
+  TEST_ASSERT_FALSE(devices.defaultLightLook(lightB, look));
+
+  // cancelPendingAdd clears any look remembered during provisional onboarding.
+  studio::InstanceId pendingId = studio::kInvalidInstanceId;
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(devices.beginAdd(studio::DriverId::AputureLight,
+                                        "Pending", pendingId)));
+  devices.rememberLightLook(pendingId, rememberedB);
+  TEST_ASSERT_TRUE(devices.defaultLightLook(pendingId, look));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::RegistryStatus::Ok),
+                        static_cast<int>(devices.cancelPendingAdd(pendingId)));
+  TEST_ASSERT_FALSE(devices.defaultLightLook(pendingId, look));
+}

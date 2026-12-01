@@ -27,8 +27,9 @@ regenerates `stopSteps` by reversing `startSteps` order and mapping:
 
 **Customize Stop** forks the generated list into an editable `Custom` override;
 **Use generated Stop** discards the override after confirmation. Look parameters
-in Start/Custom Stop default to `5600 K`, `50%`, neutral tint, and preview live
-after a short debounce when editing.
+when adding a light to Start/Custom Stop default to the look last configured on
+that light's device screen (falling back to `5600 K`, `50%`, neutral tint when
+unset), and preview live after a short debounce when editing.
 
 ## Execution, Ownership & Failure Semantics (`SceneRunner`)
 

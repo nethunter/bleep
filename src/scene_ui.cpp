@@ -2283,6 +2283,16 @@ void simShowAddStepAction(studio::SceneId sceneId, studio::InstanceId instanceId
   picker_shell::simShowActions(picker_shell::Mode::SceneStep, instanceId);
 }
 
+void simOpenAddStepForDevice(studio::SceneId sceneId,
+                             studio::InstanceId instanceId) {
+  visible = true;
+  showEditView(sceneId, true);
+  ui::releaseInactiveScreens();
+  editingStepIndex = kNoStepIndex;
+  picker_shell::simShowActions(picker_shell::Mode::SceneStep, instanceId,
+                               scenePickerCallbacks());
+}
+
 void simEditStep(studio::SceneId sceneId, bool startList, uint8_t index) {
   visible = true;
   showEditView(sceneId, startList);

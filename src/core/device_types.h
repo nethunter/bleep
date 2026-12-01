@@ -190,6 +190,18 @@ struct LightControlState {
   char status[48] = "Unavailable";
 };
 
+struct LightLook {
+  bool rgbMode = false;
+  bool hasRgbHsv = false;
+  uint16_t kelvin = 5600;
+  int16_t tintPermille = 0;
+  uint8_t cctBrightness = 50;
+  uint8_t rgbBrightness = 50;
+  uint16_t rgbHue = 0;
+  uint8_t rgbSaturation = 100;
+  uint32_t rgb = 0xff0000;
+};
+
 enum class ConnectionOwner : uint8_t {
   Foreground = 1u << 0,
   Sequence = 1u << 1,
