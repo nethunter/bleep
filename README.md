@@ -29,8 +29,9 @@ evidence-backed drivers.
 ## Capabilities
 
 - **Device control & pairing:** Up to 24 saved records (`+ Add device` commits
-  only after protocol readiness), 16 NimBLE bonds, 8 active logical instances,
-  and 4 concurrent physical BLE transport groups over one lazy NimBLE host.
+  only after protocol readiness), 16 NimBLE bonds, 12 active logical instances,
+  and 4 concurrent physical BLE transport groups over one lazy NimBLE host with
+  priority-aware LRU retention.
 - **Supported & experimental gear:** iFootage Shark Nano II, Canon EOS R6 Mark
   II/III (BR-E1 Trigger & Smartphone BLE), GoPro MAX2 (incl. Sleep/wake),
   Insta360 GPS & Mini Remote, DJI Osmo Action 5 Pro / 360, Phone Camera HID,
@@ -38,13 +39,18 @@ evidence-backed drivers.
   X100/X60RGB (shared gateway), and local Home Assistant (REST/WebSocket). See
   [device support](docs/device-support.md) for exact models and open hardware
   gates.
-- **Scenes:** Ordered Start sequences with automatic reverse/inverse Stop (or
-  Custom Stop overrides), waits, concurrent target preparation, hardware-button
-  trigger, and partial-Start Stop cleanup.
+- **Scenes & on-set shoot safety:** Up to 16 steps per scene with parallel step
+  waves, automatic reverse/inverse Stop (or Custom Stop overrides), best-effort
+  Stop with a per-step execution ledger, full-bezel red/amber tally ring and
+  `MM:SS` take timer, distinct rolling/stopped/drop haptics, Quick Roll from
+  Home, warm scene switching, accidental-cut/leave guards, optional Cut Guard,
+  and a 4x2 target grid for 5–8+ devices.
 - **Portal & Settings:** Physically entered open setup AP (`Bleep-Setup-XXXXX`
-  with captive DNS/HTTP) and LAN Portal for managing devices, scenes, and Home
-  Assistant; on-panel **Settings > Wi-Fi**, About, sanitized System Info, and
-  haptics.
+  with captive DNS/HTTP) and async-join LAN Portal with Pre-Flight checks and
+  redacted JSON Backup/Import; on-panel **Settings > Wi-Fi**, Cut Guard, Auto
+  Update toggle, opt-in Screen Auto-Off, About, sanitized System Info (incl.
+  reset reason & NVS usage), BM8563 RTC time cache, I2C bus recovery, and Task
+  Watchdog protection.
 - **Signed OTA & Recovery:** Schema-2 partitioning with fixed factory recovery,
   ECDSA P-256 signed manifests (`stable` default, `development` opt-in),
   post-Home update checks, quiet-main recovery refresh, and verified Factory
