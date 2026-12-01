@@ -86,9 +86,16 @@ class DeviceManager {
 
   DeviceRuntimeState runtimeState(InstanceId instanceId) const;
   bool lightControlState(InstanceId instanceId, LightControlState& state) const;
+  void rememberLightLook(InstanceId instanceId, const LightLook& look);
+  bool defaultLightLook(InstanceId instanceId, LightLook& look) const;
   const void* specializedState(InstanceId instanceId) const;
 
  private:
+  struct RememberedLightLook {
+    InstanceId instanceId = kInvalidInstanceId;
+    LightLook look;
+  };
+  void clearRememberedLightLook(InstanceId instanceId);
   DeviceDriver* driverFor(DriverId driverId) const;
   using ActiveSlot = ActiveInstancePool::Slot;
 
@@ -120,6 +127,7 @@ class DeviceManager {
   CommandResult lastUntrackedResult_ = {};
   bool hasUntrackedResult_ = false;
   ActiveInstancePool activePool_;
+  RememberedLightLook rememberedLightLooks_[CONFIG_MAX_DEVICE_INSTANCES] = {};
   uint32_t nextRequestId_ = 1;
 #if defined(ARDUINO)
   uint32_t ownerlessDropGraceMs_ = kDefaultOwnerlessDropGraceMs;

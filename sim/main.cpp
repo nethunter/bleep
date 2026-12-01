@@ -1304,6 +1304,133 @@ int main() {
   if (!capture("22f_scenes_set_color_rgb")) {
     return 1;
   }
+  picker_shell::hide();
+
+  // Regression: adding a light to a sequence defaults its look (mode and
+  // values) to the look configured on the device screen, even after pool
+  // deactivation; unconfigured lights still fall back to 5600K / 50% / 0 tint.
+  {
+    const studio::SceneRecord savedBeforeLookDefaults =
+        *studio::scenes().find(sceneId);
+    const auto restoreLookDefaultScene = [&]() -> bool {
+      return studio::scenes().replace(savedBeforeLookDefaults) ==
+             studio::SceneRegistryStatus::Ok;
+    };
+
+    // 1. Aputure set to CCT (4300K, +120, 72%) in device screen -> add step.
+    scene_ui::hide();
+    aputure_light_ui::show(pano60Id);
+    pump(300);
+    aputure_light_ui::simSetCctLook(4300, 120, 72);
+    pump(400);
+    aputure_light_ui::hide();
+    scene_ui::simOpenAddStepForDevice(sceneId, pano60Id);
+    picker_shell::simChooseAction(studio::CommandType::SetLightCctAndOn);
+    if (picker_shell::simLightEditorRgb()) {
+      std::fprintf(stderr, "Aputure CCT default opened sequence picker in RGB\n");
+      return 1;
+    }
+    picker_shell::simSaveCurrentLight();
+    const studio::SceneRecord* afterCctDefault = studio::scenes().find(sceneId);
+    const uint8_t cctIdx = savedBeforeLookDefaults.startCount;
+    if (afterCctDefault == nullptr ||
+        afterCctDefault->startCount != cctIdx + 1 ||
+        afterCctDefault->startSteps[cctIdx].command !=
+            studio::CommandType::SetLightCctAndOn ||
+        afterCctDefault->startSteps[cctIdx].value0 != 4300 ||
+        afterCctDefault->startSteps[cctIdx].value1 != 72 ||
+        afterCctDefault->startSteps[cctIdx].value2 != 120) {
+      std::fprintf(stderr,
+                   "Sequence light step did not default to device CCT look\n");
+      return 1;
+    }
+
+    // 2. Aputure set to RGB (0x3366ff, 38%) -> deactivateAll() -> add step.
+    scene_ui::hide();
+    aputure_light_ui::show(pano60Id);
+    pump(300);
+    aputure_light_ui::simSetRgbLook(0x3366ff, 38);
+    pump(400);
+    const uint32_t expectedDeviceRgb =
+        aputure_light::runtime()->state(pano60Id)->rgb;
+    aputure_light_ui::hide();
+    studio::devices().deactivateAll();
+    scene_ui::simOpenAddStepForDevice(sceneId, pano60Id);
+    picker_shell::simChooseAction(studio::CommandType::SetLightCctAndOn);
+    if (!picker_shell::simLightEditorRgb()) {
+      std::fprintf(stderr, "Aputure RGB default did not open sequence picker in RGB\n");
+      return 1;
+    }
+    picker_shell::simSaveCurrentLight();
+    const studio::SceneRecord* afterRgbDefault = studio::scenes().find(sceneId);
+    const uint8_t rgbIdx = cctIdx + 1;
+    if (afterRgbDefault == nullptr ||
+        afterRgbDefault->startCount != rgbIdx + 1 ||
+        afterRgbDefault->startSteps[rgbIdx].command !=
+            studio::CommandType::SetLightRgbAndOn ||
+        static_cast<uint32_t>(afterRgbDefault->startSteps[rgbIdx].value0) !=
+            expectedDeviceRgb ||
+        afterRgbDefault->startSteps[rgbIdx].value1 != 38) {
+      std::fprintf(stderr,
+                   "Sequence light step did not default to device RGB look after deactivateAll\n");
+      return 1;
+    }
+
+    // 3. Zhiyun MOLUS X100 opened in device screen (confirmed 5600K, 13%).
+    scene_ui::hide();
+    zhiyun_light_ui::show(zhiyunId);
+    pump(300);
+    zhiyun_light_ui::hide();
+    scene_ui::simOpenAddStepForDevice(sceneId, zhiyunId);
+    picker_shell::simChooseAction(studio::CommandType::SetLightCctAndOn);
+    if (picker_shell::simLightEditorRgb()) {
+      std::fprintf(stderr, "MOLUS X100 default opened sequence picker in RGB\n");
+      return 1;
+    }
+    picker_shell::simSaveCurrentLight();
+    const studio::SceneRecord* afterZhiyunDefault =
+        studio::scenes().find(sceneId);
+    const uint8_t zhiyunIdx = rgbIdx + 1;
+    if (afterZhiyunDefault == nullptr ||
+        afterZhiyunDefault->startCount != zhiyunIdx + 1 ||
+        afterZhiyunDefault->startSteps[zhiyunIdx].command !=
+            studio::CommandType::SetLightCctAndOn ||
+        afterZhiyunDefault->startSteps[zhiyunIdx].value0 != 5600 ||
+        afterZhiyunDefault->startSteps[zhiyunIdx].value1 != 13 ||
+        afterZhiyunDefault->startSteps[zhiyunIdx].value2 != 0) {
+      std::fprintf(stderr,
+                   "Zhiyun sequence light step did not default to confirmed device look\n");
+      return 1;
+    }
+
+    // 4. Unconfigured light (aputureFourthId) falls back to 5600K / 50% / 0.
+    scene_ui::simOpenAddStepForDevice(sceneId, aputureFourthId);
+    picker_shell::simChooseAction(studio::CommandType::SetLightCctAndOn);
+    if (picker_shell::simLightEditorRgb()) {
+      std::fprintf(stderr, "Unconfigured light default opened in RGB\n");
+      return 1;
+    }
+    picker_shell::simSaveCurrentLight();
+    const studio::SceneRecord* afterFallback = studio::scenes().find(sceneId);
+    const uint8_t fallbackIdx = zhiyunIdx + 1;
+    if (afterFallback == nullptr ||
+        afterFallback->startCount != fallbackIdx + 1 ||
+        afterFallback->startSteps[fallbackIdx].command !=
+            studio::CommandType::SetLightCctAndOn ||
+        afterFallback->startSteps[fallbackIdx].value0 != 5600 ||
+        afterFallback->startSteps[fallbackIdx].value1 != 50 ||
+        afterFallback->startSteps[fallbackIdx].value2 != 0) {
+      std::fprintf(stderr,
+                   "Unconfigured light did not fall back to 5600K / 50%% / 0\n");
+      return 1;
+    }
+
+    if (!restoreLookDefaultScene()) {
+      std::fprintf(stderr, "Failed to restore scene after look-default regression\n");
+      return 1;
+    }
+  }
+
   scene_ui::simShowEditStop(sceneId);
   pump(200);
   const studio::SceneRecord* generatedScene = studio::scenes().find(sceneId);

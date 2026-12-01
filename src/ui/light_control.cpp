@@ -36,6 +36,7 @@ int16_t draftTint = 0;
 uint8_t draftCctBrightness = 50;
 uint8_t draftRgbBrightness = 50;
 uint32_t draftRgb = 0xff0000;
+uint16_t draftHue = 0;
 uint8_t draftSaturation = 100;
 
 lv_obj_t* screen = nullptr;
@@ -141,14 +142,40 @@ lv_obj_t* sliderRow(lv_obj_t* parent, const char* text, int minimum,
   return row;
 }
 
+void rememberDraftLook(const studio::LightControlState& state) {
+  if (instanceId == studio::kInvalidInstanceId ||
+      (!state.supportsCct && !state.supportsRgb)) {
+    return;
+  }
+  studio::LightLook look;
+  look.rgbMode = rgbMode && state.supportsRgb;
+  look.hasRgbHsv = true;
+  look.kelvin = draftKelvin;
+  look.tintPermille = state.supportsTint ? draftTint : 0;
+  look.cctBrightness = draftCctBrightness;
+  look.rgbBrightness = draftRgbBrightness;
+  look.rgbHue = draftHue % 360;
+  look.rgbSaturation = draftSaturation;
+  look.rgb = draftRgb & 0xffffff;
+  studio::devices().rememberLightLook(instanceId, look);
+}
+
+void rememberCurrentDraftLook() {
+  studio::LightControlState state;
+  if (studio::devices().lightControlState(instanceId, state)) {
+    rememberDraftLook(state);
+  }
+}
+
 void capture() {
   if (syncing) return;
   if (rgbMode) {
     draftRgbBrightness = lv_slider_get_value(rgbBrightness);
     const lv_color_hsv_t hsv = lv_colorwheel_get_hsv(wheel);
+    draftHue = hsv.h;
     draftSaturation = lv_slider_get_value(saturation);
     draftRgb = lv_color_to32(
-        lv_color_hsv_to_rgb(hsv.h, draftSaturation, 100)) & 0xffffff;
+        lv_color_hsv_to_rgb(draftHue, draftSaturation, 100)) & 0xffffff;
   } else {
     draftCctBrightness = lv_slider_get_value(cctBrightness);
     draftKelvin = lv_slider_get_value(kelvin);
@@ -160,10 +187,7 @@ void capture() {
 void restore() {
   syncing = true;
   if (rgbMode) {
-    const lv_color_hsv_t hsv = lv_color_rgb_to_hsv(
-        static_cast<uint8_t>(draftRgb >> 16),
-        static_cast<uint8_t>(draftRgb >> 8), static_cast<uint8_t>(draftRgb));
-    lv_colorwheel_set_hsv(wheel, lv_color_hsv_t{hsv.h, 100, 100});
+    lv_colorwheel_set_hsv(wheel, lv_color_hsv_t{draftHue, 100, 100});
     lv_slider_set_value(saturation, draftSaturation, LV_ANIM_OFF);
     lv_slider_set_value(rgbBrightness, draftRgbBrightness, LV_ANIM_OFF);
   } else {
@@ -206,6 +230,7 @@ void renderMode(const studio::LightControlState& state) {
 void markDirty(lv_event_t*) {
   if (syncing) return;
   capture();
+  rememberCurrentDraftLook();
   applyOnOpen = false;
   dirty = true;
   applyAt = millis() + 350;
@@ -220,6 +245,7 @@ void setMode(bool rgb) {
   rgbMode = rgb;
   renderMode(state);
   restore();
+  rememberDraftLook(state);
   dirty = true;
   applyAt = millis() + 350;
 }
@@ -325,18 +351,52 @@ void refresh() {
       status, lv_color_hex(state.commandFailed ? kDanger : kMuted), 0);
   lv_slider_set_range(kelvin, state.minKelvin, state.maxKelvin);
   if (!initialized) {
-    draftKelvin = state.kelvin;
-    draftTint = state.tintPermille;
-    draftCctBrightness = state.cctBrightness;
-    draftRgbBrightness = state.rgbBrightness;
-    draftRgb = state.rgb;
-    const lv_color_hsv_t hsv = lv_color_rgb_to_hsv(
-        static_cast<uint8_t>(draftRgb >> 16),
-        static_cast<uint8_t>(draftRgb >> 8), static_cast<uint8_t>(draftRgb));
-    draftSaturation = hsv.s;
-    rgbMode = state.rgbMode && state.supportsRgb;
+    studio::LightLook remembered;
+    const bool hasRemembered =
+        studio::devices().defaultLightLook(instanceId, remembered);
+    if (state.quality == studio::StateQuality::Unknown && hasRemembered) {
+      draftKelvin = remembered.kelvin;
+      if (draftKelvin < state.minKelvin) draftKelvin = state.minKelvin;
+      if (draftKelvin > state.maxKelvin) draftKelvin = state.maxKelvin;
+      draftTint = state.supportsTint ? remembered.tintPermille : 0;
+      draftCctBrightness = remembered.cctBrightness;
+      draftRgbBrightness = remembered.rgbBrightness;
+      draftRgb = remembered.rgb & 0xffffff;
+      if (remembered.hasRgbHsv) {
+        draftHue = remembered.rgbHue % 360;
+        draftSaturation = remembered.rgbSaturation;
+      } else {
+        const lv_color_hsv_t hsv = lv_color_rgb_to_hsv(
+            static_cast<uint8_t>(draftRgb >> 16),
+            static_cast<uint8_t>(draftRgb >> 8),
+            static_cast<uint8_t>(draftRgb));
+        draftHue = hsv.h;
+        draftSaturation = hsv.s;
+      }
+      rgbMode = remembered.rgbMode && state.supportsRgb;
+    } else {
+      draftKelvin = state.kelvin;
+      draftTint = state.tintPermille;
+      draftCctBrightness = state.cctBrightness;
+      draftRgbBrightness = state.rgbBrightness;
+      draftRgb = state.rgb;
+      if (hasRemembered && remembered.hasRgbHsv &&
+          remembered.rgb == (draftRgb & 0xffffff)) {
+        draftHue = remembered.rgbHue % 360;
+        draftSaturation = remembered.rgbSaturation;
+      } else {
+        const lv_color_hsv_t hsv = lv_color_rgb_to_hsv(
+            static_cast<uint8_t>(draftRgb >> 16),
+            static_cast<uint8_t>(draftRgb >> 8),
+            static_cast<uint8_t>(draftRgb));
+        draftHue = hsv.h;
+        draftSaturation = hsv.s;
+      }
+      rgbMode = state.rgbMode && state.supportsRgb;
+    }
     initialized = true;
     restore();
+    rememberDraftLook(state);
   }
   updateNumericReadouts();
   renderMode(state);
@@ -386,7 +446,15 @@ void show(studio::InstanceId id, BackFn onBack, bool applyDisplayedLook) {
   lv_scr_load(screen);
 }
 
-void hide() { visible = false; instanceId = studio::kInvalidInstanceId; }
+void hide() {
+  if (visible && dirty && !applyOnOpen &&
+      instanceId != studio::kInvalidInstanceId) {
+    rememberCurrentDraftLook();
+    apply();
+  }
+  visible = false;
+  instanceId = studio::kInvalidInstanceId;
+}
 void release() {
   if (visible || screen == nullptr) return;
   lv_obj_del(screen);

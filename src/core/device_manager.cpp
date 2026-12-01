@@ -312,6 +312,7 @@ RegistryStatus DeviceManager::cancelPendingAdd(InstanceId instanceId) {
   if (isActive(instanceId)) {
     deactivate(instanceId);
   }
+  clearRememberedLightLook(instanceId);
   configuration_.cancelPending();
   return RegistryStatus::Ok;
 }
@@ -343,6 +344,7 @@ RegistryStatus DeviceManager::remove(InstanceId instanceId) {
     if (driver != nullptr) driver->deactivate(instanceId);
     removeActive(instanceId);
   }
+  clearRememberedLightLook(instanceId);
   if (driver != nullptr) {
     // Forget transport identity only after the updated registry is durable.
     driver->forgetPairing(removed);
@@ -392,6 +394,7 @@ RegistryStatus DeviceManager::clearPairing(InstanceId instanceId) {
   if (isActive(instanceId)) {
     deactivate(instanceId);
   }
+  clearRememberedLightLook(instanceId);
   const RegistryStatus status = configuration_.registry().clearPairing(instanceId);
   if (status == RegistryStatus::Ok) {
     save();
@@ -776,6 +779,73 @@ bool DeviceManager::lightControlState(InstanceId instanceId,
   if (record == nullptr || !isActive(instanceId)) return false;
   DeviceDriver* driver = driverFor(record->driverId);
   return driver != nullptr && driver->lightControlState(instanceId, state);
+}
+
+void DeviceManager::rememberLightLook(InstanceId instanceId,
+                                      const LightLook& look) {
+  if (instanceId == kInvalidInstanceId || find(instanceId) == nullptr) return;
+  LightLook clamped = look;
+  if (clamped.tintPermille < -1000) clamped.tintPermille = -1000;
+  if (clamped.tintPermille > 1000) clamped.tintPermille = 1000;
+  if (clamped.cctBrightness > 100) clamped.cctBrightness = 100;
+  if (clamped.rgbBrightness > 100) clamped.rgbBrightness = 100;
+  if (clamped.rgbSaturation > 100) clamped.rgbSaturation = 100;
+  clamped.rgbHue %= 360;
+  clamped.rgb &= 0xffffff;
+
+  RememberedLightLook* emptySlot = nullptr;
+  for (RememberedLightLook& slot : rememberedLightLooks_) {
+    if (slot.instanceId == instanceId) {
+      slot.look = clamped;
+      return;
+    }
+    if (emptySlot == nullptr &&
+        (slot.instanceId == kInvalidInstanceId ||
+         find(slot.instanceId) == nullptr)) {
+      emptySlot = &slot;
+    }
+  }
+  if (emptySlot != nullptr) {
+    emptySlot->instanceId = instanceId;
+    emptySlot->look = clamped;
+  }
+}
+
+void DeviceManager::clearRememberedLightLook(InstanceId instanceId) {
+  if (instanceId == kInvalidInstanceId) return;
+  for (RememberedLightLook& slot : rememberedLightLooks_) {
+    if (slot.instanceId == instanceId) {
+      slot = RememberedLightLook{};
+    }
+  }
+}
+
+bool DeviceManager::defaultLightLook(InstanceId instanceId,
+                                     LightLook& look) const {
+  look = LightLook{};
+  if (instanceId == kInvalidInstanceId || find(instanceId) == nullptr) {
+    return false;
+  }
+  for (const RememberedLightLook& slot : rememberedLightLooks_) {
+    if (slot.instanceId == instanceId) {
+      look = slot.look;
+      return true;
+    }
+  }
+  LightControlState state;
+  if (!lightControlState(instanceId, state) ||
+      (!state.supportsCct && !state.supportsRgb) ||
+      state.quality == StateQuality::Unknown) {
+    return false;
+  }
+  look.rgbMode = state.rgbMode && state.supportsRgb;
+  look.hasRgbHsv = false;
+  look.kelvin = state.kelvin;
+  look.tintPermille = state.supportsTint ? state.tintPermille : 0;
+  look.cctBrightness = state.cctBrightness;
+  look.rgbBrightness = state.rgbBrightness;
+  look.rgb = state.rgb & 0xffffff;
+  return true;
 }
 
 InstanceProfile DeviceManager::profile(InstanceId instanceId) const {

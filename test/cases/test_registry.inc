@@ -127,5 +127,6 @@ int main(int, char**) {
   RUN_TEST(test_bm8563_bcd_codec_round_trip_and_validation);
   RUN_TEST(test_screen_auto_off_inactivity_and_wake_input_swallowing);
   RUN_TEST(test_reset_reason_labels_fault_flags_and_boot_notice_formatting);
+  RUN_TEST(test_device_manager_remembers_and_resolves_default_light_look);
   return UNITY_END();
 }

@@ -264,6 +264,59 @@ void onChooseDevice(lv_event_t* event) {
   refresh();
 }
 
+void loadDefaultLightDraft(studio::InstanceId deviceId, bool& outRgbMode) {
+  const studio::DeviceRecord* selected = studio::devices().find(deviceId);
+  const studio::InstanceProfile profile =
+      selected != nullptr ? studio::devices().profile(deviceId)
+                          : studio::InstanceProfile{};
+  const bool supportsRgb =
+      (profile.capabilities &
+       studio::capabilityBit(studio::Capability::SetLightRgb)) != 0;
+  const bool supportsTint =
+      (profile.capabilities &
+       studio::capabilityBit(studio::Capability::SetLightTint)) != 0;
+  const bool x100 =
+      selected != nullptr && selected->driverId == studio::DriverId::ZhiyunLight;
+  const int32_t minK = x100 ? 2700 : 2300;
+  const int32_t maxK = x100 ? 6500 : 10000;
+
+  outRgbMode = false;
+  draftCctKelvin = 5600;
+  draftCctBrightness = 50;
+  draftCctTint = 0;
+  draftRgbHue = 0;
+  draftRgbSaturation = 100;
+  draftRgbBrightness = 50;
+
+  studio::LightLook look;
+  if (!studio::devices().defaultLightLook(deviceId, look)) {
+    return;
+  }
+  outRgbMode = look.rgbMode && supportsRgb;
+  int32_t kelvin = look.kelvin;
+  if (kelvin < minK) kelvin = minK;
+  if (kelvin > maxK) kelvin = maxK;
+  draftCctKelvin = kelvin;
+  draftCctBrightness = look.cctBrightness <= 100 ? look.cctBrightness : 100;
+  int32_t tint = supportsTint ? look.tintPermille : 0;
+  if (tint < -1000) tint = -1000;
+  if (tint > 1000) tint = 1000;
+  draftCctTint = tint;
+  draftRgbBrightness = look.rgbBrightness <= 100 ? look.rgbBrightness : 100;
+  if (look.hasRgbHsv) {
+    draftRgbHue = look.rgbHue % 360;
+    draftRgbSaturation = look.rgbSaturation <= 100 ? look.rgbSaturation : 100;
+  } else {
+    const uint32_t rgb = look.rgb & 0xffffff;
+    const lv_color_hsv_t hsv = lv_color_rgb_to_hsv(
+        static_cast<uint8_t>((rgb >> 16) & 0xff),
+        static_cast<uint8_t>((rgb >> 8) & 0xff),
+        static_cast<uint8_t>(rgb & 0xff));
+    draftRgbHue = hsv.h;
+    draftRgbSaturation = hsv.s;
+  }
+}
+
 void onChooseAction(lv_event_t* event) {
   const auto command = static_cast<studio::CommandType>(
       reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
@@ -280,6 +333,8 @@ void onChooseAction(lv_event_t* event) {
                      command == studio::CommandType::SetLightRgbAndOn;
     lightEditorTurnsOn = command == studio::CommandType::SetLightCctAndOn ||
                          command == studio::CommandType::SetLightRgbAndOn;
+    bool defaultRgb = false;
+    loadDefaultLightDraft(selectedDevice, defaultRgb);
     if (reuse && !lightEditorRgb) {
       draftCctKelvin = initialSceneStep.value0;
       draftCctBrightness = initialSceneStep.value1;
@@ -294,12 +349,7 @@ void onChooseAction(lv_event_t* event) {
       draftRgbSaturation = hsv.s;
       draftRgbBrightness = initialSceneStep.value1;
     } else {
-      draftCctKelvin = 5600;
-      draftCctBrightness = 50;
-      draftCctTint = 0;
-      draftRgbHue = 0;
-      draftRgbSaturation = 100;
-      draftRgbBrightness = 50;
+      lightEditorRgb = defaultRgb;
     }
     acquirePreview();
     refresh();
@@ -1037,12 +1087,8 @@ void showSceneStep(const studio::SceneStep& step,
       lightEditorTurnsOn =
           step.command == studio::CommandType::SetLightCctAndOn ||
           step.command == studio::CommandType::SetLightRgbAndOn;
-      draftCctKelvin = 5600;
-      draftCctBrightness = 50;
-      draftCctTint = 0;
-      draftRgbHue = 0;
-      draftRgbSaturation = 100;
-      draftRgbBrightness = 50;
+      bool unusedDefaultRgb = false;
+      loadDefaultLightDraft(selectedDevice, unusedDefaultRgb);
       if (!lightEditorRgb) {
         draftCctKelvin = step.value0;
         draftCctBrightness = step.value1;
@@ -1162,9 +1208,9 @@ void simScrollDeviceList(int32_t y) {
   }
 }
 
-void simShowActions(Mode showMode, studio::InstanceId instanceId) {
-  Callbacks empty{};
-  show(showMode, empty);
+void simShowActions(Mode showMode, studio::InstanceId instanceId,
+                    const Callbacks& showCallbacks) {
+  show(showMode, showCallbacks);
   const studio::DeviceRecord* record = studio::devices().find(instanceId);
   const studio::InstanceProfile profile =
       record != nullptr ? studio::devices().profile(record->instanceId)
@@ -1175,6 +1221,12 @@ void simShowActions(Mode showMode, studio::InstanceId instanceId) {
   selectedDevice = instanceId;
   level = Level::Action;
   refresh();
+}
+
+void simChooseAction(studio::CommandType command) {
+  lv_event_t event{};
+  event.user_data = reinterpret_cast<void*>(static_cast<uintptr_t>(command));
+  onChooseAction(&event);
 }
 
 void simShowLightColor(Mode showMode, studio::InstanceId instanceId, bool rgb) {

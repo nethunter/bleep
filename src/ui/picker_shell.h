@@ -32,7 +32,9 @@ bool handleBack();
 void simShowCategory(Mode mode);
 void simShowDeviceList(Mode mode, studio::DeviceType category);
 void simScrollDeviceList(int32_t y);
-void simShowActions(Mode mode, studio::InstanceId instanceId);
+void simShowActions(Mode mode, studio::InstanceId instanceId,
+                    const Callbacks& showCallbacks = {});
+void simChooseAction(studio::CommandType command);
 void simShowLightColor(Mode mode, studio::InstanceId instanceId, bool rgb);
 void simShowWait();
 uint32_t simWaitValue();

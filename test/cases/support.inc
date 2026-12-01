@@ -230,6 +230,12 @@ class FakeDriver : public studio::DeviceDriver {
     return state;
   }
   const void* specializedState(studio::InstanceId) const override { return nullptr; }
+  bool lightControlState(studio::InstanceId,
+                         studio::LightControlState& state) const override {
+    if (!hasLightControlState) return false;
+    state = lightState;
+    return true;
+  }
   void forgetPairing(const studio::DeviceRecord&) override {
     ++forgetPairingCount;
   }
@@ -309,6 +315,8 @@ class FakeDriver : public studio::DeviceDriver {
   uint32_t capabilityClearMask = 0;
   int32_t lastValue0 = 0;
   int32_t lastValue1 = 0;
+  bool hasLightControlState = false;
+  studio::LightControlState lightState{};
 
  private:
   studio::DriverId id_;

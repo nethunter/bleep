@@ -14,14 +14,14 @@ latest 5 session entries here; complete historical logs live in Git history.
 
 | Check / Environment | Result | Notes & Measurements |
 | --- | --- | --- |
-| `platformio test -e native` | **PASSED (127/127)** | Protocol, mesh, registry, scene, Wi-Fi arbiter, BLE, BM8563 RTC, screen auto-off, reset diagnostics |
-| `platformio run -e ui_sim` + `.pio/build/ui_sim/program` | **PASSED** | Full 240x240 screenshot traversal; 64 KiB LVGL heap (`45,552 B` free, `31%` used, `12,730 B` peak) |
-| `tools/run_protocol_labs.py` | **PASSED (10/10)** | `gopro_lab` `5/5`, `insta360_lab` `5/5` |
-| `scripts/test_firmware_update_tools.py` | **PASSED (7/7)** | Signed manifest, rollback, and layout checks |
+| `platformio test -e native` | **PASSED (128/128)** | Protocol, mesh, registry, scene, Wi-Fi arbiter, BLE, BM8563 RTC, screen auto-off, reset diagnostics, default light look cache |
+| `platformio run -e ui_sim` + `.pio/build/ui_sim/program` | **PASSED** | Full 240x240 screenshot traversal + look-default regressions; 64 KiB LVGL heap (`45,544 B` free, `31%` used, `13,108 B` peak) |
+| `tools/run_protocol_labs.py` | **PASSED (10/10)** | From `main` baseline (`gopro_lab` `5/5`, `insta360_lab` `5/5`; unchanged in this branch) |
+| `scripts/test_firmware_update_tools.py` | **PASSED (7/7)** | From `main` baseline (signed manifest, rollback, and layout checks; unchanged in this branch) |
 | `scripts/check_repository_artifacts.py` | **PASSED** | Zero forbidden artifacts or private host paths; manual PDFs unchanged |
-| `platformio run -e bleep` | **PASSED** | ESP32-C3 (`44.4%` RAM: `145,532 B` / `327,680 B`; `71.4%` flash: `2,106,582 B` / `2,949,120 B`) |
-| `platformio run -e bleep_recovery` | **PASSED** | Compile-only check (`12.7%` RAM: `41,564 B`; `87.9%` flash: `922,016 B`) |
-| `platformio run -e bleep -t upload` | **Attempted** | Recorded in session summary below |
+| `platformio run -e bleep` | **PASSED** | ESP32-C3 (`44.6%` RAM: `146,012 B` / `327,680 B`; `71.6%` flash: `2,110,440 B` / `2,949,120 B`) |
+| `platformio run -e bleep_recovery` | **PASSED** | From `main` baseline (`12.7%` RAM: `41,564 B`; `87.9%` flash: `922,016 B`; unchanged in this branch) |
+| `platformio run -e bleep -t upload` | **Not run** | Git worktree (hardware flash requires explicit user approval) |
 
 ## Open Hardware Verification Gates
 
@@ -46,6 +46,12 @@ See [Device support](device-support.md) and each spec under `docs/protocols/devi
 - Exercise the high-stakes shoot hardening changes (multi-device parallel scenes, best-effort Stop, Cut Guard, tally ring/haptics, Portal Pre-Flight/Backup, BM8563 RTC, and I2C/TWDT resilience) on hardware, and run CI to verify `bleep_roboto` and isolated driver profiles.
 
 ## Recent Sessions
+
+### Default Sequence Light Look From Device Screen (`default_light_look_sequence`)
+
+- **Core look cache (`src/core/device_types.h`, `src/core/device_manager.*`):** Added `LightLook` and an in-RAM `DeviceManager::rememberLightLook()` / `defaultLightLook()` cache that remembers each light's device-screen look across retained-pool eviction and `deactivateAll()`, falls back to confirmed/optimistic live `lightControlState()` when uncached, and clears on `remove()`, `clearPairing()`, and `cancelPendingAdd()`.
+- **UI & Portal (`src/ui/light_control.cpp`, `src/ui/picker_shell.*`, `src/portal_service.cpp`, `src/portal_assets.h`, `docs/scenes.md`, `docs/decisions.md`):** Updated `light_control_ui` to record and restore exact HSV/CCT looks (flushing dirty edits on quick exit), seeded new sequence light steps in `picker_shell` from `defaultLightLook()` (preserving mode and values, falling back to `5600 K` / `50%` / `0` tint when unset), and exposed `default_look` in Portal `/api/devices` and the sequence step dialog.
+- **Verification:** `native` (`128/128`), `ui_sim` (`45,544 B` free LVGL heap + 4 look-default regressions), `scripts/check_repository_artifacts.py`, and `bleep` (`146,012 B` RAM / `2,110,440 B` flash) all passed.
 
 ### Insta360 & Canon Protocol Dump Alignment + Auto-Naming (`feat/protocol-dump-fixes`)
 
