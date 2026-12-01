@@ -1,3 +1,4 @@
+#include "core/system_info.h"
 #include "core/update_bundle.h"
 #include "core/wifi_arbiter.h"
 
@@ -410,4 +411,174 @@ void test_panel_settings_v3_shoot_preferences_and_v2_compatibility() {
   TEST_ASSERT_TRUE(restored.autoUpdateCheck);
   TEST_ASSERT_FALSE(restored.cutGuard);
   TEST_ASSERT_EQUAL_UINT16(0, restored.screenAutoOffSec);
+}
+
+void test_bm8563_bcd_codec_round_trip_and_validation() {
+  uint8_t regs[7] = {};
+  int64_t decoded = 0;
+
+  // 2025-01-01 00:00:00 UTC (Wednesday = 3)
+  TEST_ASSERT_TRUE(
+      studio::bm8563::encodeEpoch(studio::bm8563::kMinValidEpoch, regs));
+  TEST_ASSERT_EQUAL_HEX8(0x00, regs[0]);  // VL=0, sec=00
+  TEST_ASSERT_EQUAL_HEX8(0x00, regs[1]);  // min=00
+  TEST_ASSERT_EQUAL_HEX8(0x00, regs[2]);  // hour=00
+  TEST_ASSERT_EQUAL_HEX8(0x01, regs[3]);  // day=01
+  TEST_ASSERT_EQUAL_HEX8(0x03, regs[4]);  // Wednesday
+  TEST_ASSERT_EQUAL_HEX8(0x01, regs[5]);  // C=0, month=01
+  TEST_ASSERT_EQUAL_HEX8(0x25, regs[6]);  // year=25 (2025)
+  TEST_ASSERT_TRUE(studio::bm8563::decodeRegisters(regs, decoded));
+  TEST_ASSERT_EQUAL_INT64(studio::bm8563::kMinValidEpoch, decoded);
+
+  // Leap day: 2028-02-29 23:59:59 UTC (1835481599, Tuesday = 2)
+  const int64_t leapEpoch = 1835481599LL;
+  TEST_ASSERT_TRUE(studio::bm8563::encodeEpoch(leapEpoch, regs));
+  TEST_ASSERT_EQUAL_HEX8(0x59, regs[0]);
+  TEST_ASSERT_EQUAL_HEX8(0x59, regs[1]);
+  TEST_ASSERT_EQUAL_HEX8(0x23, regs[2]);
+  TEST_ASSERT_EQUAL_HEX8(0x29, regs[3]);
+  TEST_ASSERT_EQUAL_HEX8(0x02, regs[4]);
+  TEST_ASSERT_EQUAL_HEX8(0x02, regs[5]);
+  TEST_ASSERT_EQUAL_HEX8(0x28, regs[6]);
+  TEST_ASSERT_TRUE(studio::bm8563::decodeRegisters(regs, decoded));
+  TEST_ASSERT_EQUAL_INT64(leapEpoch, decoded);
+
+  // VL bit set invalidates register set.
+  regs[0] |= 0x80U;
+  TEST_ASSERT_FALSE(studio::bm8563::decodeRegisters(regs, decoded));
+  regs[0] &= 0x7FU;
+  TEST_ASSERT_TRUE(studio::bm8563::decodeRegisters(regs, decoded));
+
+  // Non-leap Feb 29 (2025-02-29) must be rejected.
+  uint8_t badLeap[7] = {0x00, 0x00, 0x12, 0x29, 0x06, 0x02, 0x25};
+  TEST_ASSERT_FALSE(studio::bm8563::decodeRegisters(badLeap, decoded));
+
+  // Year before 2025 (2024) or century=1900 must be rejected.
+  uint8_t oldYear[7] = {0x00, 0x00, 0x00, 0x31, 0x02, 0x12, 0x24};
+  TEST_ASSERT_FALSE(studio::bm8563::decodeRegisters(oldYear, decoded));
+  uint8_t centurySet[7] = {0x00, 0x00, 0x00, 0x01, 0x03, 0x81, 0x25};
+  TEST_ASSERT_FALSE(studio::bm8563::decodeRegisters(centurySet, decoded));
+
+  // Invalid BCD nibble (0x0A) must be rejected.
+  uint8_t badBcd[7] = {0x0A, 0x00, 0x00, 0x01, 0x03, 0x01, 0x25};
+  TEST_ASSERT_FALSE(studio::bm8563::decodeRegisters(badBcd, decoded));
+
+  // Encode rejects pre-2025 and post-2099 epochs.
+  TEST_ASSERT_FALSE(
+      studio::bm8563::encodeEpoch(studio::bm8563::kMinValidEpoch - 1, regs));
+  TEST_ASSERT_FALSE(studio::bm8563::encodeEpoch(4102444800LL, regs));
+}
+
+void test_screen_auto_off_inactivity_and_wake_input_swallowing() {
+  studio::ScreenAutoOff autoOff;
+  autoOff.reset(1000);
+  TEST_ASSERT_FALSE(autoOff.screenOff());
+
+  // Default 0 = Always On (ADR-025).
+  TEST_ASSERT_FALSE(autoOff.tick(1000 + 600000U, 0));
+  TEST_ASSERT_FALSE(autoOff.screenOff());
+
+  // Opt-in 60 s timeout turns backlight off cleanly at 60,000 ms.
+  autoOff.reset(5000);
+  TEST_ASSERT_FALSE(autoOff.tick(64999, 60));
+  TEST_ASSERT_FALSE(autoOff.screenOff());
+  TEST_ASSERT_TRUE(autoOff.tick(65000, 60));
+  TEST_ASSERT_TRUE(autoOff.screenOff());
+  TEST_ASSERT_FALSE(autoOff.tick(70000, 60));
+
+  // Touch while dark wakes screen and swallows until finger lifts.
+  auto touchWake = autoOff.onTouch(71000, true);
+  TEST_ASSERT_TRUE(touchWake.wokeScreen);
+  TEST_ASSERT_TRUE(touchWake.swallowInput);
+  TEST_ASSERT_FALSE(autoOff.screenOff());
+
+  auto touchHeld = autoOff.onTouch(71020, true);
+  TEST_ASSERT_FALSE(touchHeld.wokeScreen);
+  TEST_ASSERT_TRUE(touchHeld.swallowInput);
+
+  auto touchUp = autoOff.onTouch(71040, false);
+  TEST_ASSERT_FALSE(touchUp.wokeScreen);
+  TEST_ASSERT_FALSE(touchUp.swallowInput);
+
+  // Next tap after release is delivered normally and resets inactivity timer.
+  auto normalTap = autoOff.onTouch(120000, true);
+  TEST_ASSERT_FALSE(normalTap.wokeScreen);
+  TEST_ASSERT_FALSE(normalTap.swallowInput);
+  autoOff.onTouch(120050, false);
+  TEST_ASSERT_FALSE(autoOff.tick(179999, 60));
+  TEST_ASSERT_TRUE(autoOff.tick(180000, 60));
+  TEST_ASSERT_TRUE(autoOff.screenOff());
+
+  // Button press while dark wakes screen and swallows press/hold/release.
+  auto btnWake = autoOff.onButtonPress(185000);
+  TEST_ASSERT_TRUE(btnWake.wokeScreen);
+  TEST_ASSERT_TRUE(btnWake.swallowInput);
+  TEST_ASSERT_FALSE(autoOff.screenOff());
+  TEST_ASSERT_TRUE(autoOff.swallowingButton());
+  autoOff.onButtonRelease(185300);
+  TEST_ASSERT_FALSE(autoOff.swallowingButton());
+
+  auto btnNormal = autoOff.onButtonPress(186000);
+  TEST_ASSERT_FALSE(btnNormal.wokeScreen);
+  TEST_ASSERT_FALSE(btnNormal.swallowInput);
+  autoOff.onButtonRelease(186100);
+
+  // Disabling auto-off (timeoutSec -> 0) wakes an already-dark panel, and
+  // wraparound across UINT32_MAX still fires cleanly.
+  autoOff.reset(0xFFFFF000U);
+  TEST_ASSERT_FALSE(autoOff.tick(0x0000D000U, 60));
+  TEST_ASSERT_TRUE(autoOff.tick(0x0000DA60U, 60));
+  TEST_ASSERT_TRUE(autoOff.screenOff());
+  TEST_ASSERT_TRUE(autoOff.tick(0x0000DB00U, 0));
+  TEST_ASSERT_FALSE(autoOff.screenOff());
+}
+
+void test_reset_reason_labels_fault_flags_and_boot_notice_formatting() {
+  using studio::ResetReason;
+  TEST_ASSERT_EQUAL_STRING("Power-on",
+                           studio::resetReasonLabel(ResetReason::PowerOn));
+  TEST_ASSERT_EQUAL_STRING("Brownout",
+                           studio::resetReasonLabel(ResetReason::Brownout));
+  TEST_ASSERT_EQUAL_STRING("Watchdog",
+                           studio::resetReasonLabel(ResetReason::TaskWatchdog));
+  TEST_ASSERT_EQUAL_STRING("Watchdog",
+                           studio::resetReasonLabel(ResetReason::IntWatchdog));
+  TEST_ASSERT_EQUAL_STRING("Panic",
+                           studio::resetReasonLabel(ResetReason::Panic));
+  TEST_ASSERT_EQUAL_STRING("Software",
+                           studio::resetReasonLabel(ResetReason::Software));
+
+  TEST_ASSERT_FALSE(studio::resetReasonIsFault(ResetReason::PowerOn));
+  TEST_ASSERT_FALSE(studio::resetReasonIsFault(ResetReason::Software));
+  TEST_ASSERT_TRUE(studio::resetReasonIsFault(ResetReason::Brownout));
+  TEST_ASSERT_TRUE(studio::resetReasonIsFault(ResetReason::TaskWatchdog));
+  TEST_ASSERT_TRUE(studio::resetReasonIsFault(ResetReason::Panic));
+
+  char notice[96] = "";
+  TEST_ASSERT_FALSE(studio::formatBootNotice(ResetReason::PowerOn, false,
+                                             nullptr, notice, sizeof(notice)));
+  TEST_ASSERT_EQUAL_STRING("", notice);
+
+  TEST_ASSERT_TRUE(studio::formatBootNotice(ResetReason::Brownout, false,
+                                            nullptr, notice, sizeof(notice)));
+  TEST_ASSERT_EQUAL_STRING("Low power reset\nCheck battery", notice);
+
+  TEST_ASSERT_TRUE(studio::formatBootNotice(ResetReason::TaskWatchdog, false,
+                                            nullptr, notice, sizeof(notice)));
+  TEST_ASSERT_EQUAL_STRING("Watchdog reset\nRecovered safely", notice);
+
+  TEST_ASSERT_TRUE(studio::formatBootNotice(ResetReason::Brownout, true,
+                                            "Press Record", notice,
+                                            sizeof(notice)));
+  TEST_ASSERT_EQUAL_STRING("Brownout during Press Record\nCheck cameras",
+                           notice);
+
+  TEST_ASSERT_TRUE(studio::formatBootNotice(ResetReason::TaskWatchdog, true,
+                                            nullptr, notice, sizeof(notice)));
+  TEST_ASSERT_EQUAL_STRING("Watchdog while armed\nCheck cameras", notice);
+
+  studio::setBootNotice(notice);
+  TEST_ASSERT_EQUAL_STRING(notice, studio::bootNotice());
+  studio::setBootNotice(nullptr);
+  TEST_ASSERT_EQUAL_STRING("", studio::bootNotice());
 }

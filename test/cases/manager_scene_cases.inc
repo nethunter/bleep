@@ -779,9 +779,16 @@ void test_manager_retains_ready_sessions_and_evicts_safe_lru() {
   FakeDriver canonDriver(studio::DriverId::CanonBle);
   FakeDriver tascamDriver(studio::DriverId::TascamX8);
   FakeDriver homeAssistantDriver(studio::DriverId::HomeAssistant);
-  studio::DeviceDriver* drivers[] = {&sharkDriver, &canonDriver, &tascamDriver,
-                                     &homeAssistantDriver};
-  studio::DeviceManager manager(backend, drivers, 4);
+  FakeDriver aputureDriver(studio::DriverId::AputureLight);
+  FakeDriver zhiyunDriver(studio::DriverId::ZhiyunLight);
+  aputureDriver.sharedBleGroup = 1;
+  aputureDriver.sharedBleFamily = studio::DriverId::PanelOwnedMesh;
+  zhiyunDriver.sharedBleGroup = 1;
+  zhiyunDriver.sharedBleFamily = studio::DriverId::PanelOwnedMesh;
+  studio::DeviceDriver* drivers[] = {
+      &sharkDriver,         &canonDriver,   &tascamDriver,
+      &homeAssistantDriver, &aputureDriver, &zhiyunDriver};
+  studio::DeviceManager manager(backend, drivers, 6);
   TEST_ASSERT_TRUE(manager.begin());
   studio::InstanceId sharkId = studio::kInvalidInstanceId;
   TEST_ASSERT_EQUAL_INT(
@@ -820,7 +827,7 @@ void test_manager_retains_ready_sessions_and_evicts_safe_lru() {
     manager.release(id, studio::ConnectionOwner::Foreground);
     TEST_ASSERT_TRUE(manager.isRetained(id));
   }
-  TEST_ASSERT_EQUAL_UINT32(CONFIG_MAX_ACTIVE_INSTANCES, manager.activeCount());
+  TEST_ASSERT_EQUAL_UINT32(8, manager.activeCount());
   TEST_ASSERT_EQUAL_UINT32(CONFIG_MAX_ACTIVE_LINKS, manager.bleSlotCount());
 
   // The oldest retained-idle session is evicted for a fifth device, while
@@ -855,6 +862,30 @@ void test_manager_retains_ready_sessions_and_evicts_safe_lru() {
   TEST_ASSERT_EQUAL_INT(static_cast<int>(studio::CommandStatus::Succeeded),
                         static_cast<int>(manager.disconnect(tascamId, true)));
   TEST_ASSERT_FALSE(manager.isActive(tascamId));
+
+  // Fill all CONFIG_MAX_ACTIVE_INSTANCES (12) logical slots while staying
+  // within CONFIG_MAX_ACTIVE_LINKS (4) physical BLE slots by adding 5 shared-
+  // mesh lights on the single PanelOwnedMesh slot alongside the 3 active BLE
+  // devices and 4 Home Assistant entities.
+  studio::InstanceId meshIds[5] = {};
+  for (size_t i = 0; i < 4; ++i) {
+    TEST_ASSERT_EQUAL_INT(
+        static_cast<int>(studio::RegistryStatus::Ok),
+        static_cast<int>(
+            manager.add(studio::DriverId::AputureLight, "Key Light", meshIds[i])));
+  }
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(studio::RegistryStatus::Ok),
+      static_cast<int>(
+          manager.add(studio::DriverId::ZhiyunLight, "Fill Light", meshIds[4])));
+  for (studio::InstanceId id : meshIds) {
+    TEST_ASSERT_TRUE(manager.acquire(id, studio::ConnectionOwner::Foreground));
+    manager.loop();
+    manager.release(id, studio::ConnectionOwner::Foreground);
+    TEST_ASSERT_TRUE(manager.isRetained(id));
+  }
+  TEST_ASSERT_EQUAL_UINT32(CONFIG_MAX_ACTIVE_INSTANCES, manager.activeCount());
+  TEST_ASSERT_EQUAL_UINT32(CONFIG_MAX_ACTIVE_LINKS, manager.bleSlotCount());
 }
 
 void test_manager_counts_shared_mesh_as_one_ble_slot() {

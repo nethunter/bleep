@@ -124,5 +124,8 @@ int main(int, char**) {
   RUN_TEST(test_canon_trigger_state_tracks_failure_flag_honestly);
   RUN_TEST(test_shark_state_tracks_confirmation_and_motion_active);
   RUN_TEST(test_zhiyun_brightness_limit_detection_and_hsv_round_trip);
+  RUN_TEST(test_bm8563_bcd_codec_round_trip_and_validation);
+  RUN_TEST(test_screen_auto_off_inactivity_and_wake_input_swallowing);
+  RUN_TEST(test_reset_reason_labels_fault_flags_and_boot_notice_formatting);
   return UNITY_END();
 }
