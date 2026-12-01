@@ -28,6 +28,12 @@ void performPrimaryAction() {
   const auto* current = static_cast<const canon_ble::CanonBleState*>(
       studio::devices().specializedState(instanceId));
   if (current != nullptr &&
+      current->link == canon_ble::CanonBleState::Link::Disconnected &&
+      current->phase == canon_ble::CanonBleState::Phase::PoweredOff) {
+    enqueue(studio::CommandType::CameraPowerOn);
+    return;
+  }
+  if (current != nullptr &&
       (current->pairingRejected || current->protocolFailed)) {
     enqueue(studio::CommandType::Connect);
     return;
@@ -103,7 +109,11 @@ void refresh() {
     if (state != nullptr &&
         state->phase == canon_ble::CanonBleState::Phase::PoweredOff) {
       view.status = "CAMERA OFF";
-      view.detail = "PRESS POWER TO WAKE";
+      view.detail = "PRESS TO TURN ON";
+      view.actionLabel = "TURN ON";
+      view.actionColor = kReady;
+      view.actionStyle = recorder_shell::ActionStyle::PowerOn;
+      view.actionEnabled = true;
     } else if (runtime.link == studio::LinkState::Scanning) {
       if (state != nullptr && state->claimedPeerVisible) {
         view.status = "ALREADY ADDED";

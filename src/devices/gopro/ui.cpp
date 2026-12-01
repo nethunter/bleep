@@ -25,6 +25,13 @@ void performPrimaryAction() {
   const auto runtime = studio::devices().runtimeState(instanceId);
   const auto* state = static_cast<const gopro::GoProState*>(
       studio::devices().specializedState(instanceId));
+  if (state != nullptr && runtime.link == studio::LinkState::Disconnected &&
+      !state->powerCommandPending &&
+      (state->power == gopro::GoProState::Power::Asleep ||
+       state->power == gopro::GoProState::Power::SleepFailed)) {
+    enqueue(studio::CommandType::CameraPowerOn);
+    return;
+  }
   if (runtime.link != studio::LinkState::Connected || state == nullptr ||
       state->commandPending) return;
   enqueue(state->recording == gopro::GoProState::Recording::Recording
@@ -64,16 +71,20 @@ void refresh() {
   } else if (state != nullptr &&
              state->power == gopro::GoProState::Power::Asleep) {
     view.status = "CAMERA ASLEEP";
-    view.detail = "PRESS POWER TO WAKE";
-    view.actionLabel = "WAITING";
-    view.actionColor = kAccent;
+    view.detail = "PRESS TO TURN ON";
+    view.actionLabel = "TURN ON";
+    view.actionColor = kReady;
+    view.actionStyle = recorder_shell::ActionStyle::PowerOn;
+    view.actionEnabled = true;
     view.powerEnabled = true;
   } else if (state != nullptr &&
              state->power == gopro::GoProState::Power::SleepFailed) {
     view.status = "SLEEP FAILED";
-    view.detail = "PRESS POWER TO RECONNECT";
-    view.actionLabel = "WAITING";
-    view.actionColor = kAccent;
+    view.detail = "PRESS TO RECONNECT";
+    view.actionLabel = "TURN ON";
+    view.actionColor = kReady;
+    view.actionStyle = recorder_shell::ActionStyle::PowerOn;
+    view.actionEnabled = true;
     view.powerEnabled = true;
   } else if (state != nullptr &&
              state->power == gopro::GoProState::Power::Waking) {
@@ -129,7 +140,7 @@ void refresh() {
     view.status = "SLEEP FAILED";
     view.detail = state->power == gopro::GoProState::Power::Awake
                       ? "GOPRO STILL AWAKE"
-                      : "PRESS POWER TO RECONNECT";
+                      : "PRESS TO RECONNECT";
   }
   recorder_shell::apply(view);
 }
