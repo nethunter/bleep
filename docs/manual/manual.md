@@ -1,8 +1,8 @@
 ---
 title: "Ble(e)p Owner's Guide"
 subtitle: "Set up your gear, control a shoot, and build repeatable studio workflows"
-edition: "0.3.6"
-date: "16 August 2026"
+edition: "0.4.0"
+date: "1 December 2026"
 status: "Development hardware - verify before critical work"
 author: "Ble(e)p project"
 ---
@@ -53,24 +53,22 @@ power button.
 | Screen | Short press |
 | --- | --- |
 | Canon - Trigger Mode | Sends the movie trigger, which starts or stops recording without reading the camera's state. |
-| Canon Smart, GoPro, DJI Osmo, or Tascam | Starts or stops recording according to the confirmed state. |
+| Canon Smart, GoPro, DJI Osmo, or Tascam | Starts or stops recording according to the confirmed state. When a wakeable camera (`Canon Smart` or `GoPro`) is off or asleep, wakes it without starting recording. |
 | Phone Camera | Sends the shutter command. |
-| Insta360 | Runs Record Start while video is idle or Record Stop while recording. It does nothing while the camera reports photo mode or while recording state is unavailable. |
+| Insta360 | Runs Record Start while video is idle or Record Stop while recording. When a paired camera is off, wakes it without starting recording. Does nothing while the camera reports photo mode or while recording state is unavailable. |
 | Aputure, amaran, or Zhiyun light | Toggles the selected light On or Off. |
 | Shark Nano II Keypoints | Opens the Run screen. |
 | Shark Nano II Run | Runs the displayed Standby, Start, or Stop action. |
 | Home Assistant entity | Light or switch: On; input boolean: On/Off toggle; button: Press; scene or script: Activate. Use the on-screen Off control for a Home Assistant light or switch. |
-| Scene Run | Starts when Ready; once started or armed, stops the scene. Scene lists, editors, settings, and pickers ignore short presses. |
+| Scene Run | Starts when Ready, arms auto-start while Connecting, and once started or armed, stops the scene. Scene lists, editors, settings, and pickers ignore short presses. |
 
 On supported device screens, a short press also selects **Retry** when it is shown.
 
 # Find your way around
 
-![Home: Devices, Groups, Scenes, and Portal. The small cog opens Settings.](assets/ui-home.png){width=2.7}
+![Home: Devices, Quick Roll, Scenes, and Portal. The small cog opens Settings.](assets/ui-home.png){width=2.7}
 
-From Home, choose **Devices** to control equipment, **Scenes** to run saved
-workflows, **Portal** to set up Ble(e)p in a browser, or the cog to open
-Settings. **Groups** is not available yet.
+From Home, choose **Devices** to control equipment, **Quick Roll** to jump straight back to your last-used sequence, **Scenes** to build or open saved workflows, **Portal** to set up Ble(e)p in a browser, or the cog to open Settings. If you have not opened a sequence yet, **Quick Roll** appears dimmed until one is available.
 
 <!-- pagebreak -->
 
@@ -131,13 +129,13 @@ The same trigger starts and stops recording, so check the camera before pressing
 2. On Ble(e)p choose **Canon (Smart)**.
 3. Complete pairing, then use **Record Start** or **Record Stop**.
 
-Smart Phone Mode supports confirmed recording state and automatic wake on the **EOS R6 Mark II** and **R6 Mark III**. The R6 Mark III also supports on-screen power-down; it is disabled during recording or a pending command. If the camera shows **Connection target not found**, remove its old phone registration and pair again.
+Smart Phone Mode supports confirmed recording state, automatic model naming, and automatic wake on the **EOS R6 Mark II** and **R6 Mark III**. The R6 Mark III also supports on-screen power-down; it is disabled during recording or a pending command. When the camera is off, pressing the cyan-ringed **TURN ON** trigger or the Action Button wakes it without starting a recording. If the camera shows **Connection target not found**, remove its old phone registration and pair again.
 
 ## GoPro
 
 Choose **GoPro**, put the camera in wireless pairing mode, and wait for Ready. Recording state and Start/Stop results are camera-confirmed.
 
-Use the top-right power icon to sleep or wake an idle camera. Opening a sleeping GoPro or preparing it for a sequence also wakes it. GoPro documents remote BLE wake for eight hours after sleep; do not rely on it indefinitely.
+Use the top-right power icon to sleep or wake an idle camera, or press the cyan-ringed **TURN ON** trigger (or the Action Button) while asleep to wake it without starting recording. Opening a sleeping GoPro or preparing it for a sequence also wakes it. GoPro documents remote BLE wake for eight hours after sleep; do not rely on it indefinitely.
 
 The **GoPro MAX2** is supported for pairing, confirmed Start/Stop, Sleep, wake, reconnection, and return to Ready. Other GoPro models have not been verified.
 
@@ -154,19 +152,15 @@ Ble(e)p can remember four phones but cannot confirm that the camera app captured
 
 ## Insta360
 
-Ble(e)p appears as **Insta360 Remote (Bleep)** and uses the camera's reported state to offer Start or Stop.
+Ble(e)p offers two Insta360 entries: **Insta360 GPS Remote** (supported on X3, X4, X4 Air, and X5) and **Insta360 Mini Remote** (experimental for X5 capture and X6 power/wake). When the camera reports its serial number or model, Ble(e)p names the saved entry automatically.
 
-1. Open the camera's **GPS Remote** pairing flow.
-2. Add **Insta360** on Ble(e)p and wait for the camera to connect to the panel.
+1. Open the camera's **GPS Remote** (or **Mini Remote**) pairing flow.
+2. Add the matching **Insta360** entry on Ble(e)p and wait for the camera to connect.
 3. Wait for the panel to show idle or recording state.
 4. Use **Start** while video is idle or **Stop** while recording. No recording action is shown in photo mode or when state is unavailable.
-5. On X5, use the on-screen power control to shut down or wake the camera. Wake
-   can take up to 60 seconds while Ble(e)p waits for it to reconnect.
+5. When a paired camera is off, use the cyan-ringed **TURN ON** trigger, the top-right power icon, or the Action Button to wake it (without starting recording). Wake can take up to 60 seconds while Ble(e)p waits for it to reconnect.
 
-The **Insta360 X3**, **X4**, **X4 Air**, and **X5** are supported. On X5,
-recording state, Start/Stop, photo-mode feedback, shutdown, and physical wake
-have been tested. Waking the camera after leaving and returning to its control
-screen still needs more testing. **GO 3** and **GO Ultra** are unverified.
+The **Insta360 X3**, **X4**, **X4 Air**, and **X5** are supported over GPS Remote. On X5, recording state, Start/Stop, photo-mode feedback, shutdown, and wake have been tested. **Insta360 Mini Remote** is verified for X5 capture and X6 shutdown/wake, while X6 Start/Stop and status runs remain open. **GO 3** and **GO Ultra** are unverified.
 
 ## DJI Osmo
 
@@ -222,7 +216,7 @@ together need more testing.
 but everyday panel use, reconnecting, recovery after a reset, and use with
 other lights need more testing.
 
-Sidus Link network import is not supported. Aputure and Zhiyun lights share one connection but remain separate controls. Keep a compatible saved Zhiyun fixture powered whenever a Zhiyun target is active; it acts as the shared gateway.
+Sidus Link network import is not supported. Aputure and Zhiyun lights share one connection but remain separate controls. Keep a compatible saved Zhiyun fixture powered whenever a Zhiyun target is active so it can act as the shared gateway; if that Zhiyun light goes offline, Ble(e)p can still fall back to an available Aputure fixture to reach Aputure lights.
 
 # Control audio
 
@@ -273,7 +267,7 @@ paused while Portal is open.
 1. From Home open **Portal**.
 2. Scan the QR code or join the open `Bleep-Setup-XXXXX` network matching the panel suffix.
 3. Open the phone's sign-on page, or browse to the numeric setup address on the panel.
-4. Manage devices and sequences directly; studio Wi-Fi is not required.
+4. Manage devices and sequences directly; studio Wi-Fi is not required. You can also run **Pre-Flight** checks or export and import a redacted JSON **Backup** (which omits Wi-Fi passwords and Home Assistant tokens).
 5. To use Home Assistant or configure a hidden network, open **Wi-Fi**, choose a network found during Portal entry or enter its SSID, and supply its password.
 6. After Ble(e)p joins, note the web address shown on its screen. Rejoin the normal studio Wi-Fi on your phone or computer.
 7. Open the displayed address while Ble(e)p remains on the Portal screen. You can also try `http://bleep.local`.
@@ -304,7 +298,7 @@ across one or more devices.
 ## Create a scene on the panel
 
 1. Open **Scenes** and select **Add sequence**.
-2. Build the **Start** list with **Add step**. Choose a target, action, and any parameters. For a light, **Set look + On** combines its color, brightness, and power-on in one step.
+2. Build the **Start** list (up to 16 steps) with **Add step**. Choose a target, action, and any parameters. For a light, **Set look + On** combines its color, brightness, and power-on in one step.
 3. Add Wait steps where needed. New waits start at 200 ms; the included Press Record example uses 500 ms.
 4. Select the arrow in the header to review the automatic **Stop** list. Ble(e)p
    reverses the Start order and adds a matching Stop action where it can.
@@ -312,26 +306,21 @@ across one or more devices.
    yourself.
 6. Use the checkmark, enter a name, and save.
 
-When you change Start, Ble(e)p updates the automatic Stop preview. New light
-looks begin at 5600 K, 50% brightness, neutral tint, and full RGB saturation.
-You can preview changes on the selected light. **Set look + On** adds one
-**Turn Off** action to Stop.
+When you change Start, Ble(e)p updates the automatic Stop preview. Adding a light to a sequence starts with the look you last set on that light's device screen (or `5600 K`, `50%` brightness, neutral tint, and full RGB saturation if you have not configured it yet), both on the panel and in Portal. You can preview changes on the selected light. **Set look + On** adds one **Turn Off** action to Stop.
 
-**Use generated Stop** replaces a custom Stop list after confirmation. You can edit and reorder existing steps; unavailable-device steps can still be deleted from a custom Stop list.
+**Use generated Stop** replaces a custom Stop list after confirmation. You can edit, reorder, and **Duplicate** existing sequences from scene Settings; unavailable-device steps can still be deleted from a custom Stop list.
 
 ## Run a scene
 
-1. Open the scene. Ble(e)p begins preparing every target.
-2. Wait for **Ready**. Every target must be connected and prepared.
-3. Select Start or press the Action Button.
-4. Watch each step progress. Circular equipment shortcuts open individual controls.
-5. Once armed, use Stop or press the Action Button. If Start fails partway through, you can still run Stop for cleanup and then try Start again.
+1. Open the scene. Ble(e)p begins preparing every target. You can tap **Arm** while **Connecting** if you want Ble(e)p to start rolling automatically as soon as every target is Ready.
+2. Otherwise wait for **Ready**, then select **Start** or press the Action Button.
+3. Independent actions on different devices run in parallel waves. While rolling, Ble(e)p shows a full-bezel red tally ring (or amber when a blind trigger has no readback), an `MM:SS` take timer, and distinct rolling, stopped, and drop-alert haptics.
+4. Circular equipment chips show per-device status (moving to a `4x2` grid for 5+ targets) and open individual controls. Recording cameras and recorders keep a green connected ring with a corner REC dot (red when confirmed, amber for unconfirmed triggers); a pulsing red ring flags a failed or dropped device.
+5. Once armed, use **Stop** or press the Action Button. With **Cut Guard** enabled in Settings, stopping requires a double-tap or a half-second hold so a stray bump will not cut a take. **Stop** runs best-effort across every target even if one device dropped, skipping blind toggles that never started. If Start fails partway through, you can still run Stop for cleanup and then **Retry** only the failed steps.
 
 ![A prepared multi-device sequence. The circular equipment shortcuts show readiness and open individual controls.](assets/ui-scene-ready.png){width=2.7}
 
-Opening scene Settings cancels preparation. It does not interrupt a Start or
-Stop already in progress, an armed recording, or a failed Start that may still
-need cleanup.
+Switching between sequences from the Scenes list keeps shared connections warm so the next scene prepares faster. Opening scene Settings cancels preparation, and Ble(e)p warns before leaving a sequence that is still rolling.
 
 ## Action behavior to understand
 
@@ -351,9 +340,11 @@ need cleanup.
 # Personalize, diagnose, and reset
 
 Open the Home cog for version information, Wi-Fi, firmware updates, haptics,
-diagnostics, and Factory Reset.
+**Cut Guard**, **Screen Auto-Off**, **System Info** (reset reason, heap, and storage usage), and Factory Reset. If Ble(e)p ever restarts unexpectedly or after an interrupted take, Home shows a brief notice summarizing what happened.
 
-![Settings includes About, Wi-Fi, Firmware update, haptics, system information, and Factory Reset.](assets/ui-settings.png){width=2.7}
+![Settings includes About, Wi-Fi, Firmware update, Haptic feedback, Cut guard, Screen auto-off, System info, and Factory reset.](assets/ui-settings.png){width=2.7}
+
+When **Screen Auto-Off** is enabled, the display dims off after the chosen idle timeout; your first tap or Action Button press wakes the screen without firing a command underneath.
 
 ## Connect Wi-Fi from the panel
 
@@ -379,11 +370,7 @@ Home Assistant settings.
 Stable releases are selected by default. You can opt into Development builds,
 but they may not have been tested as thoroughly on real hardware.
 
-With saved Wi-Fi, Ble(e)p checks your selected Stable or Development channel
-about five seconds after Home appears. If you are already using a device,
-scene, command, or Portal, it waits until Ble(e)p is idle. You can also choose
-**Settings > Firmware update > Check now**. A check downloads only the update
-details, not the firmware itself, and turns Wi-Fi off when finished.
+With saved Wi-Fi and **Auto Update** enabled on the Firmware Update screen, Ble(e)p checks your selected Stable or Development channel about five seconds after Home appears. If you are already using a device, scene, command, or Portal (or actively interacting with the panel), it waits until Ble(e)p is idle. You can also turn automatic checks off and use **Settings > Firmware update > Check now** manually. A check downloads only the update details, not the firmware itself, and turns Wi-Fi off when finished.
 
 ![A newer signed release uses a round amber prompt with equal Install now and Later actions.](assets/ui-firmware-update.png){width=2.7}
 
@@ -430,8 +417,9 @@ Compatibility is intentionally exact. A similar model is not automatically suppo
 | Other Open GoPro models | Candidate | Intended Start/Stop and state | No model-specific result. |
 | Google Pixel 9 | Experimental | Volume-up shutter and reconnect | Capture cannot be confirmed. |
 | Other phones | Candidate | Volume-up shutter | Phone and camera-app combinations untested. |
-| Insta360 X3 / X4 / X4 Air | Supported | GPS Remote camera control | Reconnect, power, and use alongside other devices need more testing. |
-| Insta360 X5 | Supported | Start/Stop, shutdown, wake | Wake after leaving and reopening its screen needs more testing. |
+| Insta360 X3 / X4 / X4 Air (GPS Remote) | Supported | GPS Remote camera control | Reconnect, power, and use alongside other devices need more testing. |
+| Insta360 X5 (GPS Remote) | Supported | Start/Stop, shutdown, wake | Returning wake route and GO 3 sibling remain open. |
+| Insta360 Mini Remote (X5 / X6) | Experimental | X5 capture, X6 shutdown & wake | X6 Start/Stop and status panel run still need testing. |
 | Insta360 GO 3 | Candidate | Intended GPS Remote control | Exact model untested. |
 | Insta360 GO Ultra | Research | None | GPS Remote compatibility unknown. |
 | DJI Osmo Action 5 Pro / Osmo 360 | Supported | Four-digit pairing, Start/Stop, confirmation | Reconnect and two-camera use need testing. |
@@ -529,10 +517,11 @@ The reference build uses the **Elecrow CrowPanel ESP32 1.28-inch round display, 
 
 ![Side profile of the reference enclosure. The orange actuator belongs to this build; placement can differ on community enclosures.](assets/controller-side-line.png){width=2.0}
 
-- The screen and backlight remain on continuously in the current firmware.
+- By default the screen and backlight stay on; opt-in **Screen Auto-Off** in Settings turns the backlight off after inactivity while swallowing the wake touch/button event.
 - The board does not sense its own battery voltage. A battery value on the Shark screen belongs to the slider.
-- The registry holds 24 device records and up to 16 BLE bonds.
+- The registry holds 24 device records and up to 16 BLE bonds, with up to 12 active logical instances and up to 16 steps per sequence.
 - Four physical BLE transport groups can remain connected. Compatible Aputure and Zhiyun fixtures share one group.
+- `loop()` is protected by an 8 s Task Watchdog, automatic I2C 9-SCL bus recovery + touch re-probing, and BM8563 RTC (`0x51`) time caching across reboots.
 
 | Function | GPIO or address |
 | --- | --- |

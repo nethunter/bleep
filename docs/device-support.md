@@ -1,6 +1,6 @@
 # Device Support
 
-Authoritative compatibility ledger and driver contract for Ble(e)p (`0.3.6`).
+Authoritative compatibility ledger and driver contract for Ble(e)p (`0.4.0`).
 Ble(e)p separates link/ACK acceptance from device-reported state and physical
 verification: exact-model confirmation never automatically generalizes to
 untested sibling models.
@@ -26,7 +26,7 @@ untested sibling models.
 
 ## Runtime Pool & Shared Transport Notes
 
-- **Pool limits:** `24` saved devices, `16` NimBLE bonds, `8` logical active
+- **Pool limits:** `24` saved devices, `16` NimBLE bonds, `12` logical active
   instances, and `4` simultaneous physical BLE transport groups (`BleSlotKey`).
 - **Ownerless drop policy (ADR-025):** protocol-ready sessions stay connected
   across navigation, but if an **ownerless** retained session drops
