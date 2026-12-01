@@ -524,7 +524,8 @@ class SimGoProDriver : public DeviceDriver {
       return CommandStatus::Succeeded;
     }
     if (command.type == CommandType::CameraPowerOn &&
-        state_.power == gopro::GoProState::Power::Asleep) {
+        (state_.power == gopro::GoProState::Power::Asleep ||
+         state_.power == gopro::GoProState::Power::SleepFailed)) {
       state_.power = gopro::GoProState::Power::Awake;
       state_.link = gopro::GoProState::Link::Connected;
       return CommandStatus::Succeeded;
@@ -568,11 +569,18 @@ class SimInsta360Driver : public DeviceDriver {
   DriverId driverId() const override { return driverId_; }
   bool activate(const DeviceRecord& record) override {
     id_ = record.instanceId;
+    state_ = insta360::State{};
     state_.link = insta360::State::Link::Connected;
+    state_.power = insta360::State::Power::On;
+    state_.recording = insta360::State::Recording::Stopped;
+    state_.recordingConfirmed = true;
     state_.protocol = driverId_ == DriverId::Insta360Mini
                           ? insta360::RemoteProtocol::Mini
                           : insta360::RemoteProtocol::Gps;
     return true;
+  }
+  bool retainWhileDisconnected(InstanceId id) const override {
+    return id == id_ && state_.power == insta360::State::Power::Off;
   }
   void deactivate(InstanceId id) override {
     if (id == id_) id_ = kInvalidInstanceId;
@@ -580,18 +588,57 @@ class SimInsta360Driver : public DeviceDriver {
   void loop() override {}
   CommandStatus dispatch(const DeviceCommand& command) override {
     if (command.instanceId != id_) return CommandStatus::Unavailable;
-    if (command.type != CommandType::RecordTrigger) {
-      return CommandStatus::Unsupported;
+    if (command.type == CommandType::RecordStart) {
+      if (state_.link != insta360::State::Link::Connected) {
+        return CommandStatus::Unavailable;
+      }
+      state_.recording = insta360::State::Recording::Recording;
+      state_.recordingConfirmed = true;
+      ++state_.triggerCount;
+      return CommandStatus::Succeeded;
     }
-    ++state_.triggerCount;
-    return CommandStatus::Succeeded;
+    if (command.type == CommandType::RecordStop) {
+      if (state_.link != insta360::State::Link::Connected) {
+        return CommandStatus::Unavailable;
+      }
+      state_.recording = insta360::State::Recording::Stopped;
+      state_.recordingConfirmed = true;
+      ++state_.triggerCount;
+      return CommandStatus::Succeeded;
+    }
+    if (command.type == CommandType::RecordTrigger) {
+      ++state_.triggerCount;
+      return CommandStatus::Succeeded;
+    }
+    if (command.type == CommandType::CameraPowerOff &&
+        state_.link == insta360::State::Link::Connected &&
+        state_.recording != insta360::State::Recording::Recording) {
+      state_.power = insta360::State::Power::Off;
+      state_.link = insta360::State::Link::Disconnected;
+      return CommandStatus::Succeeded;
+    }
+    if (command.type == CommandType::CameraPowerOn &&
+        state_.link != insta360::State::Link::Connected) {
+      state_.power = insta360::State::Power::On;
+      state_.link = insta360::State::Link::Connected;
+      state_.recording = insta360::State::Recording::Stopped;
+      state_.recordingConfirmed = true;
+      return CommandStatus::Succeeded;
+    }
+    return CommandStatus::Unsupported;
   }
   DeviceRuntimeState runtimeState(InstanceId id) const override {
     DeviceRuntimeState runtime;
     if (id == id_) {
-      runtime.link = LinkState::Connected;
-      runtime.protocolReady = true;
-      runtime.quality = StateQuality::Optimistic;
+      runtime.link = state_.link == insta360::State::Link::Connected
+                         ? LinkState::Connected
+                         : LinkState::Disconnected;
+      runtime.protocolReady = state_.link == insta360::State::Link::Connected;
+      runtime.recordingConfirmed = state_.recordingConfirmed;
+      runtime.recording = state_.recording ==
+                          insta360::State::Recording::Recording;
+      runtime.quality = state_.recordingConfirmed ? StateQuality::Confirmed
+                                                  : StateQuality::Optimistic;
     }
     return runtime;
   }

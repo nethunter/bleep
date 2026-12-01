@@ -11,6 +11,7 @@
 #include "devices/canon_ble/ui.h"
 #include "devices/canon_trigger/ui.h"
 #include "devices/gopro/state.h"
+#include "devices/insta360/state.h"
 #include "devices/shark_nano_ii/ui.h"
 #include "devices/tascam_x8/ui.h"
 #include "devices/home_assistant/ui.h"
@@ -26,6 +27,7 @@
 #include "ui.h"
 #include "wifi_configuration.h"
 #include "ui/picker_shell.h"
+#include "ui/recorder_shell.h"
 
 namespace {
 
@@ -444,19 +446,84 @@ int main() {
       }
       pump(220);
       if (!capture("03_camera_gopro_asleep")) return 1;
-      power.type = studio::CommandType::CameraPowerOn;
-      if (!studio::devices().enqueue(power)) {
-        std::fprintf(stderr, "GoPro wake command was not queued\n");
-        return 1;
-      }
-      studio::devices().loop();
+      ui::handleShortPress();
+      pump(20);
       const auto* awake = static_cast<const gopro::GoProState*>(
           studio::devices().specializedState(cameraAdd));
       if (awake == nullptr ||
           awake->power != gopro::GoProState::Power::Awake ||
           studio::devices().runtimeState(cameraAdd).link !=
               studio::LinkState::Connected) {
-        std::fprintf(stderr, "GoPro wake command did not reconnect\n");
+        std::fprintf(stderr, "GoPro trigger short press did not wake\n");
+        return 1;
+      }
+      if (!studio::devices().enqueue(power)) {
+        std::fprintf(stderr, "GoPro re-sleep command was not queued\n");
+        return 1;
+      }
+      pump(220);
+      if (!recorder_shell::simClickAction()) {
+        std::fprintf(stderr, "GoPro on-screen trigger was not enabled while asleep\n");
+        return 1;
+      }
+      pump(20);
+      awake = static_cast<const gopro::GoProState*>(
+          studio::devices().specializedState(cameraAdd));
+      if (awake == nullptr ||
+          awake->power != gopro::GoProState::Power::Awake ||
+          studio::devices().runtimeState(cameraAdd).link !=
+              studio::LinkState::Connected) {
+        std::fprintf(stderr, "GoPro on-screen trigger did not wake\n");
+        return 1;
+      }
+    }
+    if (driverId == studio::DriverId::Insta360) {
+      studio::DeviceCommand power;
+      power.instanceId = cameraAdd;
+      power.type = studio::CommandType::CameraPowerOff;
+      if (!studio::devices().enqueue(power)) {
+        std::fprintf(stderr, "Insta360 power-off command was not queued\n");
+        return 1;
+      }
+      pump(220);
+      const auto* offState = static_cast<const insta360::State*>(
+          studio::devices().specializedState(cameraAdd));
+      if (offState == nullptr ||
+          offState->power != insta360::State::Power::Off ||
+          studio::devices().runtimeState(cameraAdd).link !=
+              studio::LinkState::Disconnected) {
+        std::fprintf(stderr, "Insta360 power-off command did not reach Off state\n");
+        return 1;
+      }
+      if (!capture("03_camera_insta360_off")) return 1;
+      ui::handleShortPress();
+      pump(20);
+      const auto* onState = static_cast<const insta360::State*>(
+          studio::devices().specializedState(cameraAdd));
+      if (onState == nullptr ||
+          onState->power != insta360::State::Power::On ||
+          studio::devices().runtimeState(cameraAdd).link !=
+              studio::LinkState::Connected) {
+        std::fprintf(stderr, "Insta360 trigger short press did not wake\n");
+        return 1;
+      }
+      if (!studio::devices().enqueue(power)) {
+        std::fprintf(stderr, "Insta360 re-power-off command was not queued\n");
+        return 1;
+      }
+      pump(220);
+      if (!recorder_shell::simClickAction()) {
+        std::fprintf(stderr, "Insta360 on-screen trigger was not enabled while off\n");
+        return 1;
+      }
+      pump(20);
+      onState = static_cast<const insta360::State*>(
+          studio::devices().specializedState(cameraAdd));
+      if (onState == nullptr ||
+          onState->power != insta360::State::Power::On ||
+          studio::devices().runtimeState(cameraAdd).link !=
+              studio::LinkState::Connected) {
+        std::fprintf(stderr, "Insta360 on-screen trigger did not wake\n");
         return 1;
       }
     }
@@ -657,10 +724,34 @@ int main() {
     std::fprintf(stderr, "Canon power-off command was not routed\n");
     return 1;
   }
+  pump(200);
   if (!capture("15_canon_powered_off")) {
     return 1;
   }
 
+  ui::handleShortPress();
+  pump(20);
+  if (studio::simCanonState().phase !=
+      canon_ble::CanonBleState::Phase::Ready) {
+    std::fprintf(stderr, "Hardware trigger did not wake powered-off Canon\n");
+    return 1;
+  }
+
+  studio::devices().enqueue(powerOff);
+  pump(220);
+  if (!recorder_shell::simClickAction()) {
+    std::fprintf(stderr, "Canon on-screen trigger was not enabled while off\n");
+    return 1;
+  }
+  pump(20);
+  if (studio::simCanonState().phase !=
+      canon_ble::CanonBleState::Phase::Ready) {
+    std::fprintf(stderr, "On-screen trigger did not wake powered-off Canon\n");
+    return 1;
+  }
+
+  studio::devices().enqueue(powerOff);
+  pump(20);
   canon_ble_ui::hide();
   canon_ble_ui::show(canonId);
   pump(20);

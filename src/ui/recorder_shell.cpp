@@ -532,4 +532,14 @@ bool consumeActionHoldCut(uint32_t nowMs, uint32_t holdMs) {
   return false;
 }
 
+#if defined(UI_SIMULATOR)
+bool simClickAction() {
+  if (root == nullptr || actionButton == nullptr ||
+      lv_obj_has_state(actionButton, LV_STATE_DISABLED)) {
+    return false;
+  }
+  return lv_event_send(actionButton, LV_EVENT_CLICKED, nullptr) == LV_RES_OK;
+}
+#endif
+
 }  // namespace recorder_shell

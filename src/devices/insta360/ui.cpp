@@ -17,15 +17,33 @@ void enqueue(studio::CommandType type) {
   controller.enqueue(type);
 }
 
+bool canPowerOn(const studio::DeviceRecord* record,
+                const studio::DeviceRuntimeState& runtime,
+                const insta360::State* state) {
+  if (state == nullptr || state->powerCommandPending ||
+      runtime.link == studio::LinkState::Connected ||
+      state->power == insta360::State::Power::PoweringOn ||
+      state->power == insta360::State::Power::PoweringOff) {
+    return false;
+  }
+  return state->power == insta360::State::Power::Off ||
+         (record != nullptr && record->paired);
+}
+
 void action() {
   const studio::InstanceId instanceId = controller.instanceId();
   if (studio::devices().pendingAddCommitFailed(instanceId)) {
     studio::devices().retryPendingAdd(instanceId);
     return;
   }
+  const auto* record = studio::devices().find(instanceId);
   const auto runtime = studio::devices().runtimeState(instanceId);
   const auto* state = static_cast<const insta360::State*>(
       studio::devices().specializedState(instanceId));
+  if (canPowerOn(record, runtime, state)) {
+    enqueue(studio::CommandType::CameraPowerOn);
+    return;
+  }
   if (runtime.link != studio::LinkState::Connected || state == nullptr ||
       runtime.commandPending) {
     return;
@@ -39,14 +57,16 @@ void action() {
 
 void power() {
   const studio::InstanceId instanceId = controller.instanceId();
+  const auto* record = studio::devices().find(instanceId);
   const auto runtime = studio::devices().runtimeState(instanceId);
   const auto* state = static_cast<const insta360::State*>(
       studio::devices().specializedState(instanceId));
-  if (state == nullptr || state->powerCommandPending) return;
-  enqueue(runtime.link != studio::LinkState::Connected ||
-                  state->power == insta360::State::Power::Off
-              ? studio::CommandType::CameraPowerOn
-              : studio::CommandType::CameraPowerOff);
+  if (canPowerOn(record, runtime, state)) {
+    enqueue(studio::CommandType::CameraPowerOn);
+  } else if (runtime.link == studio::LinkState::Connected && state != nullptr &&
+             !state->powerCommandPending) {
+    enqueue(studio::CommandType::CameraPowerOff);
+  }
 }
 
 void back() {
@@ -73,11 +93,14 @@ void refresh() {
     return;
   }
   if (state != nullptr && state->power == insta360::State::Power::Off) {
+    const bool wakeable = canPowerOn(record, runtime, state);
     view.status = state->powerCommandFailed ? "WAKE FAILED" : "CAMERA OFF";
-    view.detail = state->powerCommandFailed ? "TRY POWER AGAIN"
-                                            : "PRESS POWER TO WAKE";
-    view.actionLabel = "WAITING";
-    view.powerEnabled = !state->powerCommandPending;
+    view.detail = state->powerCommandFailed ? "PRESS TO TRY AGAIN"
+                                            : "PRESS TO TURN ON";
+    view.actionLabel = state->powerCommandFailed ? "RETRY" : "TURN ON";
+    view.actionColor = kReady;
+    view.actionEnabled = wakeable;
+    view.powerEnabled = wakeable;
     recorder_shell::apply(view);
     return;
   }
@@ -98,13 +121,16 @@ void refresh() {
     return;
   }
   if (runtime.link != studio::LinkState::Connected || state == nullptr) {
-    view.status = runtime.link == studio::LinkState::Scanning
-                      ? "PAIRING..."
-                      : "DISCONNECTED";
-    view.detail = state != nullptr ? "PRESS POWER TO WAKE"
-                                   : "PAIR CAMERA REMOTE";
-    view.actionLabel = "WAITING";
-    view.powerEnabled = state != nullptr && !state->powerCommandPending;
+    const bool wakeable = canPowerOn(record, runtime, state);
+    view.status = wakeable ? "DISCONNECTED"
+                           : (runtime.link == studio::LinkState::Scanning
+                                  ? "PAIRING..."
+                                  : "DISCONNECTED");
+    view.detail = wakeable ? "PRESS TO TURN ON" : "PAIR CAMERA REMOTE";
+    view.actionLabel = wakeable ? "TURN ON" : "WAITING";
+    view.actionColor = wakeable ? kReady : kAccent;
+    view.actionEnabled = wakeable;
+    view.powerEnabled = wakeable;
     recorder_shell::apply(view);
     return;
   }

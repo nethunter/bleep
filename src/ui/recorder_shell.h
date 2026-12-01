@@ -60,5 +60,8 @@ void closeLeaveGuard();
 bool leaveGuardActive();
 bool blocksBackNavigation();
 bool consumeActionHoldCut(uint32_t nowMs, uint32_t holdMs);
+#if defined(UI_SIMULATOR)
+bool simClickAction();
+#endif
 
 }  // namespace recorder_shell
