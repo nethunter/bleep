@@ -15,7 +15,11 @@ struct Segment {
 constexpr Segment kPress[] = {{true, 20}};
 constexpr Segment kConnected[] = {{true, 12}, {false, 24}, {true, 12}};
 constexpr Segment kBack[] = {{true, 15}, {false, 35}, {true, 30}};
+constexpr Segment kRolling[] = {{true, 35}, {false, 30}, {true, 35}};
+constexpr Segment kStopped[] = {{true, 45}};
 constexpr Segment kError[] = {{true, 60}, {false, 45}, {true, 60}};
+constexpr Segment kDropAlert[] = {
+    {true, 80}, {false, 40}, {true, 80}, {false, 40}, {true, 100}};
 
 OutputFn outputFn = nullptr;
 const Segment* segments = nullptr;
@@ -35,9 +39,13 @@ uint8_t priority(Pattern pattern) {
     case Pattern::Connected:
       return 1;
     case Pattern::Back:
+    case Pattern::Rolling:
+    case Pattern::Stopped:
       return 2;
     case Pattern::Error:
       return 3;
+    case Pattern::DropAlert:
+      return 4;
   }
   return 0;
 }
@@ -66,9 +74,21 @@ void selectPattern(Pattern pattern) {
       segments = kBack;
       segmentCount = sizeof(kBack) / sizeof(kBack[0]);
       break;
+    case Pattern::Rolling:
+      segments = kRolling;
+      segmentCount = sizeof(kRolling) / sizeof(kRolling[0]);
+      break;
+    case Pattern::Stopped:
+      segments = kStopped;
+      segmentCount = sizeof(kStopped) / sizeof(kStopped[0]);
+      break;
     case Pattern::Error:
       segments = kError;
       segmentCount = sizeof(kError) / sizeof(kError[0]);
+      break;
+    case Pattern::DropAlert:
+      segments = kDropAlert;
+      segmentCount = sizeof(kDropAlert) / sizeof(kDropAlert[0]);
       break;
   }
 }

@@ -19,6 +19,7 @@
 #include "driver_config.h"
 #include "scene_ui.h"
 #include "ui/picker_shell.h"
+#include "ui/recorder_shell.h"
 #include "ui/rename_prompt.h"
 #include "ui/round_page.h"
 #include "ui/title_marquee.h"
@@ -79,6 +80,8 @@ constexpr uint32_t kColUpdatePanel = 0x17130D;
 constexpr uint32_t kColText = 0xF3F4F6;
 constexpr uint32_t kColMuted = 0x8A94A6;
 constexpr uint32_t kColDanger = 0xF26D6D;
+constexpr uint32_t kColOk = 0x3DDC97;
+constexpr uint32_t kColTallyRed = 0xE53935;
 
 struct DeviceUiHooks {
   constexpr DeviceUiHooks(
@@ -214,6 +217,9 @@ enum class SettingsView : uint8_t {
 
 Screen screen = Screen::Home;
 lv_obj_t* scrHome = nullptr;
+lv_obj_t* quickRollTile = nullptr;
+lv_obj_t* quickRollIcon = nullptr;
+lv_obj_t* quickRollLabel = nullptr;
 lv_obj_t* scrDevices = nullptr;
 lv_obj_t* scrPortal = nullptr;
 lv_obj_t* scrSettings = nullptr;
@@ -221,6 +227,9 @@ lv_obj_t* settingsScreens[6] = {};
 lv_obj_t* settingsHeaders[6] = {};
 lv_obj_t* settingsHeader = nullptr;
 lv_obj_t* settingsMenuList = nullptr;
+lv_obj_t* screenOffValueLabel = nullptr;
+lv_obj_t* portalConfirmOverlay = nullptr;
+lv_obj_t* bootNoticeOverlay = nullptr;
 lv_obj_t* aboutContent = nullptr;
 lv_obj_t* systemInfoLabel = nullptr;
 lv_obj_t* factoryResetButton = nullptr;
@@ -282,6 +291,7 @@ lv_obj_t* removeButton = nullptr;
 studio::InstanceId managedInstance = studio::kInvalidInstanceId;
 uint32_t lastRefreshMs = 0;
 bool removeArmed = false;
+bool forgetArmed = false;
 bool disconnectArmed = false;
 size_t devicePage = 0;
 uint8_t hapticErrorMask = 0;
@@ -289,6 +299,17 @@ studio::InstanceId hapticForegroundInstance = studio::kInvalidInstanceId;
 bool hapticForegroundReady = false;
 studio::SceneId hapticSceneId = studio::kInvalidSceneId;
 studio::ScenePhase hapticScenePhase = studio::ScenePhase::Idle;
+bool hapticSceneDegraded = false;
+uint8_t hapticSceneDroppedCount = 0;
+
+constexpr size_t kDeviceRowsPerPage = 6;
+struct DeviceRowUi {
+  studio::InstanceId instanceId = studio::kInvalidInstanceId;
+  lv_obj_t* dot = nullptr;
+  lv_obj_t* status = nullptr;
+};
+DeviceRowUi deviceRows[kDeviceRowsPerPage] = {};
+uint8_t deviceRowCount = 0;
 
 
 void styleScreen(lv_obj_t* object) {
@@ -362,6 +383,7 @@ void destroyOverlay(lv_obj_t*& overlay) {
 
 void closeDeviceModal() {
   removeArmed = false;
+  forgetArmed = false;
   disconnectArmed = false;
   managedInstance = studio::kInvalidInstanceId;
   destroyOverlay(deviceModal);
@@ -411,8 +433,6 @@ bool canAddDevice() {
   }
   return false;
 }
-
-constexpr size_t kDeviceRowsPerPage = 6;
 
 size_t devicePageCount() {
   const size_t count = studio::devices().count();
@@ -500,14 +520,60 @@ void onOpenManage(lv_event_t* event) {
     buildDeviceModal();
   }
   removeArmed = false;
+  forgetArmed = false;
   disconnectArmed = false;
   refreshDeviceModal();
   lv_obj_clear_flag(deviceModal, LV_OBJ_FLAG_HIDDEN);
 }
 
+void updateDeviceRowStatus(const DeviceRowUi& rowUi) {
+  if (rowUi.status == nullptr || rowUi.dot == nullptr) return;
+  const studio::DeviceRecord* record = studio::devices().find(rowUi.instanceId);
+  if (record == nullptr) return;
+  const studio::DeviceRuntimeState runtime =
+      studio::devices().runtimeState(rowUi.instanceId);
+  const char* text = "ready";
+  uint32_t color = kColMuted;
+  if (!record->enabled) {
+    text = "disabled";
+    color = kColMuted;
+  } else if (runtime.recording && runtime.recordingConfirmed) {
+    text = "REC";
+    color = kColTallyRed;
+  } else if (runtime.recording) {
+    text = "REC?";
+    color = kColUpdate;
+  } else if (runtime.pairingRejected) {
+    text = "re-pair";
+    color = kColDanger;
+  } else if (runtime.commandFailed) {
+    text = "error";
+    color = kColDanger;
+  } else if (runtime.link == studio::LinkState::Connected &&
+             runtime.protocolReady) {
+    text = "connected";
+    color = kColOk;
+  } else if (runtime.link == studio::LinkState::Connecting ||
+             runtime.link == studio::LinkState::Scanning ||
+             runtime.link == studio::LinkState::Connected) {
+    text = linkText(runtime.link);
+    color = kColAccent;
+  }
+  studio_ui::setLabelTextIfChanged(rowUi.status, text);
+  lv_obj_set_style_text_color(rowUi.status, lv_color_hex(color), 0);
+  lv_obj_set_style_bg_color(rowUi.dot, lv_color_hex(color), 0);
+}
+
+void refreshDeviceStatuses() {
+  for (uint8_t i = 0; i < deviceRowCount; ++i) {
+    updateDeviceRowStatus(deviceRows[i]);
+  }
+}
+
 void refreshDevices() {
   lv_obj_clean(deviceList);
   addButton = nullptr;
+  deviceRowCount = 0;
   studio::InstanceId displayOrder[CONFIG_MAX_DEVICE_INSTANCES] = {};
   const size_t displayCount =
       buildDeviceDisplayOrder(displayOrder, CONFIG_MAX_DEVICE_INSTANCES);
@@ -529,7 +595,7 @@ void refreshDevices() {
     void* userData = reinterpret_cast<void*>(static_cast<uintptr_t>(record->instanceId));
 
     lv_obj_t* row = lv_obj_create(deviceList);
-    lv_obj_set_size(row, lv_pct(100), 52);
+    lv_obj_set_size(row, lv_pct(100), 50);
     lv_obj_set_style_bg_color(row, lv_color_hex(kColPanel), 0);
     lv_obj_set_style_border_width(row, 0, 0);
     lv_obj_set_style_radius(row, 7, 0);
@@ -538,8 +604,6 @@ void refreshDevices() {
     lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(row, onOpenDevice, LV_EVENT_CLICKED, userData);
 
-    const studio::DeviceRuntimeState runtime =
-        studio::devices().runtimeState(record->instanceId);
     lv_obj_t* name = lv_label_create(row);
     lv_label_set_text(name, record->displayName);
     lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
@@ -547,22 +611,36 @@ void refreshDevices() {
     lv_obj_set_style_text_font(name, UI_FONT_14, 0);
     lv_obj_set_style_text_color(
         name, lv_color_hex(record->enabled ? kColText : kColMuted), 0);
-    lv_obj_align(name, LV_ALIGN_TOP_LEFT, 4, 3);
+    lv_obj_align(name, LV_ALIGN_TOP_LEFT, 4, 2);
+
+    lv_obj_t* dot = lv_obj_create(row);
+    lv_obj_set_size(dot, 7, 7);
+    lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_width(dot, 0, 0);
+    lv_obj_set_style_pad_all(dot, 0, 0);
+    lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(dot, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_align(dot, LV_ALIGN_BOTTOM_LEFT, 5, -6);
 
     lv_obj_t* status = lv_label_create(row);
-    lv_label_set_text(status,
-                      record->enabled ? linkText(runtime.link) : "disabled");
     lv_label_set_long_mode(status, LV_LABEL_LONG_DOT);
-    lv_obj_set_size(status, 132, 16);
+    lv_obj_set_size(status, 118, 16);
     lv_obj_set_style_text_font(status, UI_FONT_12, 0);
-    lv_obj_set_style_text_color(status, lv_color_hex(kColMuted), 0);
-    lv_obj_align(status, LV_ALIGN_BOTTOM_LEFT, 4, -3);
+    lv_obj_align(status, LV_ALIGN_BOTTOM_LEFT, 16, -2);
+
+    if (deviceRowCount < kDeviceRowsPerPage) {
+      DeviceRowUi& rowUi = deviceRows[deviceRowCount++];
+      rowUi.instanceId = record->instanceId;
+      rowUi.dot = dot;
+      rowUi.status = status;
+      updateDeviceRowStatus(rowUi);
+    }
 
     lv_obj_t* manage = lv_label_create(row);
     lv_label_set_text(manage, LV_SYMBOL_SETTINGS);
-    lv_obj_set_size(manage, 36, 44);
+    lv_obj_set_size(manage, 36, 42);
     lv_obj_set_style_text_align(manage, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_pad_top(manage, 13, 0);
+    lv_obj_set_style_pad_top(manage, 12, 0);
     lv_obj_add_flag(manage, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_align(manage, LV_ALIGN_RIGHT_MID, 0, 0);
     lv_obj_add_event_cb(manage, onOpenManage, LV_EVENT_CLICKED, userData);
@@ -612,6 +690,66 @@ void releaseDeviceRows() {
   if (deviceList != nullptr) {
     lv_obj_clean(deviceList);
     addButton = nullptr;
+    deviceRowCount = 0;
+  }
+}
+
+void closePortalConfirm() {
+  destroyOverlay(portalConfirmOverlay);
+}
+
+void onPortalConfirmCancel(lv_event_t*) { closePortalConfirm(); }
+
+void onPortalConfirmAccept(lv_event_t*) {
+  closePortalConfirm();
+  showPortal();
+}
+
+void showPortalConfirm() {
+  closePortalConfirm();
+  portalConfirmOverlay = lv_obj_create(lv_layer_top());
+  lv_obj_set_size(portalConfirmOverlay, 238, 238);
+  lv_obj_center(portalConfirmOverlay);
+  lv_obj_set_style_radius(portalConfirmOverlay, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_color(portalConfirmOverlay, lv_color_hex(kColBg), 0);
+  lv_obj_set_style_border_color(portalConfirmOverlay, lv_color_hex(kColUpdate),
+                                0);
+  lv_obj_set_style_border_width(portalConfirmOverlay, 3, 0);
+  lv_obj_set_style_pad_all(portalConfirmOverlay, 0, 0);
+  lv_obj_clear_flag(portalConfirmOverlay, LV_OBJ_FLAG_SCROLLABLE);
+
+  lv_obj_t* title = lv_label_create(portalConfirmOverlay);
+  lv_obj_set_width(title, 180);
+  lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_text_font(title, UI_FONT_16, 0);
+  lv_obj_set_style_text_color(title, lv_color_hex(kColUpdate), 0);
+  lv_label_set_text(title, "OPEN PORTAL?");
+  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 42);
+
+  lv_obj_t* detail = lv_label_create(portalConfirmOverlay);
+  lv_obj_set_width(detail, 174);
+  lv_label_set_long_mode(detail, LV_LABEL_LONG_WRAP);
+  lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_text_font(detail, UI_FONT_12, 0);
+  lv_obj_set_style_text_color(detail, lv_color_hex(kColText), 0);
+  lv_label_set_text(detail, "Disconnects active devices\nand pauses scenes.");
+  lv_obj_align(detail, LV_ALIGN_TOP_MID, 0, 74);
+
+  lv_obj_t* accept = makeButton(portalConfirmOverlay, "OPEN PORTAL",
+                                onPortalConfirmAccept, kColDanger);
+  lv_obj_set_size(accept, 130, 32);
+  lv_obj_align(accept, LV_ALIGN_BOTTOM_MID, 0, -56);
+
+  lv_obj_t* cancel =
+      makeButton(portalConfirmOverlay, "CANCEL", onPortalConfirmCancel, kColPanel);
+  lv_obj_set_size(cancel, 118, 28);
+  lv_obj_align(cancel, LV_ALIGN_BOTTOM_MID, 0, -22);
+}
+
+void onQuickRoll(lv_event_t*) {
+  const studio::SceneId quickId = scene_ui::quickRollSceneId();
+  if (quickId != studio::kInvalidSceneId) {
+    scene_ui::showRun(quickId);
   }
 }
 
@@ -621,7 +759,13 @@ void onShowHome(lv_event_t*) {
   showHome();
 }
 void onShowScenes(lv_event_t*) { scene_ui::show(); }
-void onShowPortal(lv_event_t*) { showPortal(); }
+void onShowPortal(lv_event_t*) {
+  if (studio::devices().activeCount() > 0) {
+    showPortalConfirm();
+    return;
+  }
+  showPortal();
+}
 void onShowSettings(lv_event_t*) { showSettings(); }
 void onExitPortal(lv_event_t*) {
   haptic_feedback::request(haptic_feedback::Pattern::Back);
@@ -674,11 +818,21 @@ void onEnabledChanged(lv_event_t* event) {
 }
 
 void onRepair(lv_event_t*) {
+  if (!forgetArmed) {
+    forgetArmed = true;
+    refreshDeviceModal();
+    return;
+  }
   if (managedInstance != studio::kInvalidInstanceId) {
     studio::devices().clearPairing(managedInstance);
   }
   closeDeviceModal();
   refreshDevices();
+}
+
+void onCancelForget(lv_event_t*) {
+  forgetArmed = false;
+  refreshDeviceModal();
 }
 
 void onDisconnect(lv_event_t*) {
@@ -757,6 +911,7 @@ void destroySettingsScreen() {
   scrSettings = nullptr;
   settingsHeader = nullptr;
   settingsMenuList = nullptr;
+  screenOffValueLabel = nullptr;
   aboutContent = nullptr;
   systemInfoLabel = nullptr;
   factoryResetButton = nullptr;
@@ -935,7 +1090,7 @@ void refreshRecoveryUpdateOverlay() {
   } else {
     std::snprintf(status, sizeof(status), "Preparing recovery");
   }
-  lv_label_set_text(recoveryRefreshStatus, status);
+  studio_ui::setLabelTextIfChanged(recoveryRefreshStatus, status);
   lv_bar_set_value(recoveryRefreshProgress, current.progressPercent, LV_ANIM_OFF);
 }
 
@@ -1095,6 +1250,45 @@ void onFactoryResetReleased(lv_event_t*) {
   }
 }
 
+void onCutGuardChanged(lv_event_t* event) {
+  lv_obj_t* toggle = lv_event_get_target(event);
+  const bool requested = lv_obj_has_state(toggle, LV_STATE_CHECKED);
+  const bool previous = studio::panelSettings().get().cutGuard;
+  if (!studio::panelSettings().setCutGuard(requested)) {
+    if (previous) lv_obj_add_state(toggle, LV_STATE_CHECKED);
+    else lv_obj_clear_state(toggle, LV_STATE_CHECKED);
+    haptic_feedback::request(haptic_feedback::Pattern::Error);
+  }
+}
+
+void onAutoUpdateChanged(lv_event_t* event) {
+  lv_obj_t* toggle = lv_event_get_target(event);
+  const bool requested = lv_obj_has_state(toggle, LV_STATE_CHECKED);
+  const bool previous = studio::panelSettings().get().autoUpdateCheck;
+  if (!studio::panelSettings().setAutoUpdateCheck(requested)) {
+    if (previous) lv_obj_add_state(toggle, LV_STATE_CHECKED);
+    else lv_obj_clear_state(toggle, LV_STATE_CHECKED);
+    haptic_feedback::request(haptic_feedback::Pattern::Error);
+  }
+}
+
+const char* screenAutoOffText(uint16_t seconds) {
+  if (seconds == 60) return "1m";
+  if (seconds >= 300) return "5m";
+  return "Off";
+}
+
+void onScreenAutoOffCycle(lv_event_t*) {
+  const uint16_t current = studio::panelSettings().get().screenAutoOffSec;
+  const uint16_t next = current == 0 ? 60 : (current < 300 ? 300 : 0);
+  if (!studio::panelSettings().setScreenAutoOffSec(next)) {
+    haptic_feedback::request(haptic_feedback::Pattern::Error);
+    return;
+  }
+  studio_ui::setLabelTextIfChanged(screenOffValueLabel,
+                                   screenAutoOffText(next));
+}
+
 void onSettingsContentScrolled(lv_event_t*) {
   settingsHeaderNeedsRefresh = true;
 }
@@ -1116,6 +1310,7 @@ void buildSettingsMenu() {
   settingsRow(list, "About", nullptr, onAbout);
   settingsRow(list, "Wi-Fi", nullptr, onWifiSettings);
   settingsRow(list, "Firmware update", nullptr, onFirmwareUpdate);
+
   lv_obj_t* haptic = settingsRow(list, "Haptic feedback", nullptr, nullptr);
   lv_obj_t* toggle = lv_switch_create(haptic);
   lv_obj_set_size(toggle, 42, 22);
@@ -1124,6 +1319,38 @@ void buildSettingsMenu() {
     lv_obj_add_state(toggle, LV_STATE_CHECKED);
   }
   lv_obj_add_event_cb(toggle, onHapticChanged, LV_EVENT_VALUE_CHANGED, nullptr);
+
+  lv_obj_t* cutGuardRow = settingsRow(list, "Cut guard", nullptr, nullptr);
+  lv_obj_t* cutGuardToggle = lv_switch_create(cutGuardRow);
+  lv_obj_set_size(cutGuardToggle, 42, 22);
+  lv_obj_align(cutGuardToggle, LV_ALIGN_RIGHT_MID, -10, 0);
+  if (studio::panelSettings().get().cutGuard) {
+    lv_obj_add_state(cutGuardToggle, LV_STATE_CHECKED);
+  }
+  lv_obj_add_event_cb(cutGuardToggle, onCutGuardChanged, LV_EVENT_VALUE_CHANGED,
+                      nullptr);
+
+  lv_obj_t* autoUpdateRow = settingsRow(list, "Auto update", nullptr, nullptr);
+  lv_obj_t* autoUpdateToggle = lv_switch_create(autoUpdateRow);
+  lv_obj_set_size(autoUpdateToggle, 42, 22);
+  lv_obj_align(autoUpdateToggle, LV_ALIGN_RIGHT_MID, -10, 0);
+  if (studio::panelSettings().get().autoUpdateCheck) {
+    lv_obj_add_state(autoUpdateToggle, LV_STATE_CHECKED);
+  }
+  lv_obj_add_event_cb(autoUpdateToggle, onAutoUpdateChanged,
+                      LV_EVENT_VALUE_CHANGED, nullptr);
+
+  lv_obj_t* screenOffRow = settingsRow(list, "Screen off", nullptr, nullptr);
+  lv_obj_add_event_cb(screenOffRow, onScreenAutoOffCycle, LV_EVENT_CLICKED,
+                      nullptr);
+  screenOffValueLabel = lv_label_create(screenOffRow);
+  lv_label_set_text(
+      screenOffValueLabel,
+      screenAutoOffText(studio::panelSettings().get().screenAutoOffSec));
+  lv_obj_set_style_text_font(screenOffValueLabel, UI_FONT_14, 0);
+  lv_obj_set_style_text_color(screenOffValueLabel, lv_color_hex(kColAccent), 0);
+  lv_obj_align(screenOffValueLabel, LV_ALIGN_RIGHT_MID, -12, 0);
+
   settingsRow(list, "System info", nullptr, onSystemInfo);
   settingsRow(list, "Factory reset", nullptr, onFactoryReset);
 }
@@ -1161,9 +1388,9 @@ void refreshFirmwareUpdate() {
   std::snprintf(text, sizeof(text), "%s | %s\n%.12s | %s\n%s%s",
                 build_info::kFirmwareVersion, build_info::kReleaseChannel,
                 build_info::kGitCommit, channel, summaryPrefix, summary);
-  lv_label_set_text(firmwareUpdateStatus, text);
+  studio_ui::setLabelTextIfChanged(firmwareUpdateStatus, text);
   if (firmwareUpdateCheck != nullptr) {
-    lv_label_set_text(lv_obj_get_child(firmwareUpdateCheck, 0),
+    studio_ui::setLabelTextIfChanged(lv_obj_get_child(firmwareUpdateCheck, 0),
                       recoveryRetry ? "RETRY UPDATE" :
                       current.recoveryUpdatePending ? "PREPARING UPDATE..." :
                       checking ? "CHECKING..." :
@@ -1565,7 +1792,7 @@ void refreshSystemInfo() {
                 static_cast<unsigned long>(info.largestFreeBlock),
                 static_cast<unsigned long>(info.minimumFreeHeap),
                 static_cast<unsigned>(info.activeBleGroups), info.wifiState);
-  lv_label_set_text(systemInfoLabel, text);
+  studio_ui::setLabelTextIfChanged(systemInfoLabel, text);
 }
 
 void buildSystemInfo() {
@@ -1637,8 +1864,78 @@ void showSettingsView(SettingsView view) {
   if (view == SettingsView::Wifi) refreshWifiSettings(true);
   lv_obj_move_foreground(settingsHeader);
   lv_scr_load(scrSettings);
+  // Destroy inactive Settings sub-views to preserve 64 KiB LVGL heap headroom
+  // (e.g. while Wi-Fi password keypad or update overlays are open).
+  for (size_t i = 0; i < sizeof(settingsScreens) / sizeof(settingsScreens[0]);
+       ++i) {
+    if (i == index || settingsScreens[i] == nullptr ||
+        settingsScreens[i] == lv_scr_act()) {
+      continue;
+    }
+    lv_obj_del(settingsScreens[i]);
+    settingsScreens[i] = nullptr;
+    settingsHeaders[i] = nullptr;
+    switch (static_cast<SettingsView>(i)) {
+      case SettingsView::Menu:
+        settingsMenuList = nullptr;
+        screenOffValueLabel = nullptr;
+        break;
+      case SettingsView::Wifi:
+        wifiContent = nullptr;
+        break;
+      case SettingsView::FirmwareUpdate:
+        firmwareUpdateStatus = nullptr;
+        firmwareUpdateTitle = nullptr;
+        firmwareUpdateContent = nullptr;
+        firmwareUpdateCheck = nullptr;
+        firmwareUpdateInstall = nullptr;
+        firmwareUpdateRollback = nullptr;
+        firmwareUpdateChannelLabel = nullptr;
+        firmwareUpdateChannelToggle = nullptr;
+        break;
+      case SettingsView::About:
+        aboutContent = nullptr;
+        break;
+      case SettingsView::SystemInfo:
+        systemInfoLabel = nullptr;
+        break;
+      case SettingsView::FactoryReset:
+        factoryResetButton = nullptr;
+        factoryResetProgress = nullptr;
+        factoryResetStatus = nullptr;
+        break;
+    }
+  }
   lv_obj_invalidate(scrSettings);
   settingsHeaderNeedsRefresh = true;
+}
+
+void refreshHome() {
+  if (quickRollTile == nullptr) return;
+  const studio::SceneId quickId = scene_ui::quickRollSceneId();
+  const bool available = quickId != studio::kInvalidSceneId;
+  if (available) {
+    lv_obj_add_flag(quickRollTile, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_opa(quickRollTile, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(quickRollTile, 1, 0);
+    lv_obj_set_style_border_color(quickRollTile, lv_color_hex(kColTallyRed), 0);
+    if (quickRollIcon != nullptr) {
+      lv_obj_set_style_img_opa(quickRollIcon, LV_OPA_COVER, 0);
+    }
+    if (quickRollLabel != nullptr) {
+      lv_obj_set_style_text_color(quickRollLabel, lv_color_hex(kColText), 0);
+    }
+  } else {
+    lv_obj_clear_flag(quickRollTile, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_opa(quickRollTile, LV_OPA_70, 0);
+    lv_obj_set_style_border_width(quickRollTile, 0, 0);
+    if (quickRollIcon != nullptr) {
+      lv_obj_set_style_img_opa(quickRollIcon, LV_OPA_50, 0);
+    }
+    if (quickRollLabel != nullptr) {
+      lv_obj_set_style_text_color(quickRollLabel, lv_color_hex(kColMuted), 0);
+    }
+  }
 }
 
 void buildHome() {
@@ -1668,9 +1965,15 @@ void buildHome() {
   lv_obj_clear_flag(grid, LV_OBJ_FLAG_SCROLLABLE);
 
   makeModeTile(grid, &ui_icon_devices, "Devices", true, onShowDevices);
-  makeModeTile(grid, &ui_icon_groups, "Groups", false, nullptr);
+  quickRollTile = makeModeTile(grid, &ui_icon_cat_recorders, "Quick Roll",
+                               false, onQuickRoll);
+  quickRollIcon = lv_obj_get_child(quickRollTile, 0);
+  quickRollLabel = lv_obj_get_child(quickRollTile, 1);
+  lv_obj_set_style_text_font(quickRollLabel, UI_FONT_12, 0);
+  lv_obj_align(quickRollLabel, LV_ALIGN_BOTTOM_MID, 0, -6);
   makeModeTile(grid, &ui_icon_scenes, "Scenes", true, onShowScenes);
   makeModeTile(grid, &ui_icon_portal, "Portal", true, onShowPortal);
+  refreshHome();
 }
 
 void buildDevices() {
@@ -1755,9 +2058,24 @@ void buildPortal() {
   lv_obj_align(portalExit, LV_ALIGN_BOTTOM_MID, 0, -8);
 }
 
+void destroyPortalScreen() {
+  if (scrPortal == nullptr || lv_scr_act() == scrPortal) {
+    return;
+  }
+  lv_obj_del(scrPortal);
+  scrPortal = nullptr;
+  portalStatus = nullptr;
+  portalSsid = nullptr;
+  portalPassword = nullptr;
+  portalAddress = nullptr;
+  portalQr = nullptr;
+  portalExit = nullptr;
+  portalQrData[0] = '\0';
+}
+
 void refreshPortal() {
   if (scrPortal == nullptr) return;
-  lv_label_set_text(portalStatus, portal::statusText());
+  studio_ui::setLabelTextIfChanged(portalStatus, portal::statusText());
   char text[64];
   constexpr const char* kSetupPrefix = "Bleep-Setup-";
   constexpr size_t kSetupPrefixLength = 12;
@@ -1768,7 +2086,7 @@ void refreshPortal() {
   } else {
     std::snprintf(text, sizeof(text), "SSID\n%s", portalSsidValue);
   }
-  lv_label_set_text(portalSsid, text);
+  studio_ui::setLabelTextIfChanged(portalSsid, text);
   std::snprintf(text, sizeof(text), "PASS\n%s", portal::password());
   if (portal::password()[0] == '\0') {
     std::strncpy(text,
@@ -1777,8 +2095,8 @@ void refreshPortal() {
                  sizeof(text) - 1);
     text[sizeof(text) - 1] = '\0';
   }
-  lv_label_set_text(portalPassword, text);
-  lv_label_set_text(portalAddress, portal::url());
+  studio_ui::setLabelTextIfChanged(portalPassword, text);
+  studio_ui::setLabelTextIfChanged(portalAddress, portal::url());
   const char* qrPayload = portal::qrPayload();
   if (std::strncmp(portalQrData, qrPayload, sizeof(portalQrData)) != 0) {
     std::strncpy(portalQrData, qrPayload, sizeof(portalQrData) - 1);
@@ -1824,6 +2142,27 @@ void refreshDeviceModal() {
 
   const studio::DeviceRecord* record = studio::devices().find(managedInstance);
   if (record == nullptr) return;
+
+  if (forgetArmed) {
+    lv_label_set_text(deviceModalTitle, "Forget?");
+    lv_obj_t* warning = lv_label_create(deviceModalBody);
+    lv_obj_set_width(warning, lv_pct(100));
+    lv_label_set_long_mode(warning, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(warning, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(warning, UI_FONT_14, 0);
+    lv_obj_set_style_text_color(warning, lv_color_hex(kColMuted), 0);
+    char message[studio::kDeviceNameCapacity + 52];
+    std::snprintf(message, sizeof(message),
+                  "Forget pairing for %s?\nYou will need to pair again.",
+                  record->displayName);
+    lv_label_set_text(warning, message);
+    lv_obj_t* cancel = makeButton(deviceModalBody, "Cancel", onCancelForget);
+    lv_obj_set_size(cancel, lv_pct(100), 32);
+    lv_obj_t* confirm =
+        makeButton(deviceModalBody, "Forget pairing", onRepair, kColDanger);
+    lv_obj_set_size(confirm, lv_pct(100), 32);
+    return;
+  }
 
   if (removeArmed) {
     lv_label_set_text(deviceModalTitle, "Remove?");
@@ -1895,12 +2234,17 @@ void refreshDeviceModal() {
   }
 }
 
+void closeBootNotice() { destroyOverlay(bootNoticeOverlay); }
+
+void onDismissBootNotice(lv_event_t*) { closeBootNotice(); }
+
 }  // namespace
 
 void releaseDeviceUis() {
   for (const DeviceUiHooks& hooks : kDeviceUis) {
     if (hooks.release != nullptr) hooks.release();
   }
+  scene_ui::release();
 }
 
 void init() {
@@ -1908,7 +2252,6 @@ void init() {
   haptic_feedback::setEnabled(studio::panelSettings().get().hapticEnabled);
   buildHome();
   buildDevices();
-  buildPortal();
   lv_scr_load(scrHome);
 }
 
@@ -1969,13 +2312,31 @@ void monitorHapticConnections() {
   }
 
   const studio::SceneProgress& progress = studio::scenes().progress();
+  const bool sameScene = progress.sceneId == hapticSceneId;
   if (progress.phase == studio::ScenePhase::Ready &&
-      (progress.sceneId != hapticSceneId ||
-       hapticScenePhase != studio::ScenePhase::Ready)) {
+      (!sameScene || hapticScenePhase != studio::ScenePhase::Ready)) {
     haptic_feedback::request(haptic_feedback::Pattern::Connected);
+  } else if (progress.phase == studio::ScenePhase::IdleArmed &&
+             (!sameScene ||
+              hapticScenePhase != studio::ScenePhase::IdleArmed)) {
+    haptic_feedback::request(haptic_feedback::Pattern::Rolling);
+  } else if (progress.phase == studio::ScenePhase::Completed &&
+             (!sameScene ||
+              hapticScenePhase != studio::ScenePhase::Completed)) {
+    haptic_feedback::request(progress.anyStopFailed
+                                 ? haptic_feedback::Pattern::DropAlert
+                                 : haptic_feedback::Pattern::Stopped);
+  }
+  if (progress.phase == studio::ScenePhase::IdleArmed && sameScene &&
+      hapticScenePhase == studio::ScenePhase::IdleArmed &&
+      ((progress.degraded && !hapticSceneDegraded) ||
+       progress.droppedCount > hapticSceneDroppedCount)) {
+    haptic_feedback::request(haptic_feedback::Pattern::DropAlert);
   }
   hapticSceneId = progress.sceneId;
   hapticScenePhase = progress.phase;
+  hapticSceneDegraded = progress.degraded;
+  hapticSceneDroppedCount = progress.droppedCount;
 }
 
 void tick() {
@@ -1984,7 +2345,7 @@ void tick() {
   const firmware_update::Snapshot update = firmware_update::service().status();
   refreshRecoveryUpdateOverlay();
   if (screen == Screen::Home && update.notificationPending && updatePrompt == nullptr &&
-      recoveryRefreshOverlay == nullptr) {
+      recoveryRefreshOverlay == nullptr && bootNoticeOverlay == nullptr) {
     buildUpdatePrompt(false);
   }
   const DeviceUiHooks* activeUi = activeDeviceUi();
@@ -2036,7 +2397,7 @@ void tick() {
       std::snprintf(holdText, sizeof(holdText),
                     secondsRemaining == 0 ? "Recovery..." : "Hold %lus",
                     static_cast<unsigned long>(secondsRemaining));
-      lv_label_set_text(firmwareUpdateTitle, holdText);
+      studio_ui::setLabelTextIfChanged(firmwareUpdateTitle, holdText);
     }
     if (elapsed >= kFirmwareRecoveryHoldMs) {
       firmwareRollbackHolding = false;
@@ -2059,7 +2420,10 @@ void tick() {
     return;
   }
   lastRefreshMs = now;
-  if (screen == Screen::Portal) {
+  if (screen == Screen::Devices && deviceModal == nullptr &&
+      !picker_shell::active()) {
+    refreshDeviceStatuses();
+  } else if (screen == Screen::Portal) {
     refreshPortal();
   } else if (screen == Screen::Settings &&
              settingsView == SettingsView::SystemInfo) {
@@ -2074,6 +2438,10 @@ void tick() {
 
 void handleShortPress() {
   firmware_update::service().noteUserActivity();
+  if (bootNoticeOverlay != nullptr) {
+    closeBootNotice();
+    return;
+  }
   const DeviceUiHooks* activeUi = activeDeviceUi();
   if (activeUi != nullptr) {
     if (activeUi->shortPress != nullptr) activeUi->shortPress();
@@ -2087,6 +2455,14 @@ void handleShortPress() {
 
 bool handleLongPress() {
   if (recoveryRefreshOverlay != nullptr) return true;
+  if (bootNoticeOverlay != nullptr) {
+    closeBootNotice();
+    return true;
+  }
+  if (portalConfirmOverlay != nullptr) {
+    closePortalConfirm();
+    return true;
+  }
   const DeviceUiHooks* activeUi = activeDeviceUi();
   if (activeUi != nullptr) {
     if (activeUi->longPress != nullptr) activeUi->longPress();
@@ -2129,8 +2505,19 @@ bool handleLongPressToHome() {
   bool handled = false;
   // The deepest current path is bounded; use each screen's ordinary Back path
   // so provisional pairing, borrowed controls, and sequence ownership clean up.
-  for (uint8_t depth = 0; depth < 8 && handleLongPress(); ++depth) {
+  // Never bypass an active recording guard on a live take.
+  for (uint8_t depth = 0; depth < 8; ++depth) {
+    const bool guarded =
+        scene_ui::blocksBackNavigation() ||
+        recorder_shell::blocksBackNavigation();
+    if (!handleLongPress()) {
+      break;
+    }
     handled = true;
+    if (guarded || scene_ui::blocksBackNavigation() ||
+        recorder_shell::blocksBackNavigation()) {
+      break;
+    }
   }
   return handled;
 }
@@ -2141,38 +2528,46 @@ void showHome() {
   hideDeviceUis();
   if (portal::active()) portal::stop();
   if (scene_ui::active()) scene_ui::hide();
+  closePortalConfirm();
   closeDeviceModal();
   closeRename();
   closeAddPicker();
   releaseDeviceRows();
   screen = Screen::Home;
+  refreshHome();
   lv_scr_load(scrHome);
+  destroyPortalScreen();
   destroySettingsScreen();
   releaseDeviceUis();
 }
 
 void showSettings() {
+  closePortalConfirm();
   closeDeviceModal();
   closeRename();
   closeAddPicker();
   releaseDeviceRows();
   showSettingsView(SettingsView::Menu);
+  destroyPortalScreen();
   releaseDeviceUis();
 }
 
 void showDevices() {
   hideDeviceUis();
   if (scene_ui::active()) scene_ui::hide();
+  closePortalConfirm();
   closeDeviceModal();
   closeRename();
   closeAddPicker();
   screen = Screen::Devices;
   lv_scr_load(scrDevices);
+  destroyPortalScreen();
   releaseDeviceUis();
   refreshDevices();
 }
 
 void showPortal() {
+  closePortalConfirm();
   closeDeviceModal();
   closeRename();
   closeAddPicker();
@@ -2181,6 +2576,7 @@ void showPortal() {
     return;
   }
   releaseDeviceRows();
+  buildPortal();
   screen = Screen::Portal;
   refreshPortal();
   lv_scr_load(scrPortal);
@@ -2226,6 +2622,45 @@ void promptRename(const char* initial, RenameDoneFn onDone,
 void closeRenamePrompt() { closeRename(); }
 
 bool renamePromptActive() { return studio_ui::rename_prompt::active(); }
+
+void showBootNotice(const char* text) {
+  closeBootNotice();
+  if (text == nullptr || text[0] == '\0') {
+    return;
+  }
+  bootNoticeOverlay = lv_obj_create(lv_layer_top());
+  lv_obj_set_size(bootNoticeOverlay, 238, 238);
+  lv_obj_center(bootNoticeOverlay);
+  lv_obj_set_style_radius(bootNoticeOverlay, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_color(bootNoticeOverlay, lv_color_hex(kColUpdatePanel),
+                            0);
+  lv_obj_set_style_border_color(bootNoticeOverlay, lv_color_hex(kColUpdate), 0);
+  lv_obj_set_style_border_width(bootNoticeOverlay, 3, 0);
+  lv_obj_set_style_pad_all(bootNoticeOverlay, 0, 0);
+  lv_obj_clear_flag(bootNoticeOverlay, LV_OBJ_FLAG_SCROLLABLE);
+
+  lv_obj_t* title = lv_label_create(bootNoticeOverlay);
+  lv_obj_set_width(title, 184);
+  lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_text_font(title, UI_FONT_16, 0);
+  lv_obj_set_style_text_color(title, lv_color_hex(kColUpdate), 0);
+  lv_label_set_text(title, "SYSTEM NOTICE");
+  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 42);
+
+  lv_obj_t* detail = lv_label_create(bootNoticeOverlay);
+  lv_obj_set_width(detail, 174);
+  lv_label_set_long_mode(detail, LV_LABEL_LONG_WRAP);
+  lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_text_font(detail, UI_FONT_12, 0);
+  lv_obj_set_style_text_color(detail, lv_color_hex(kColText), 0);
+  lv_label_set_text(detail, text);
+  lv_obj_align(detail, LV_ALIGN_TOP_MID, 0, 74);
+
+  lv_obj_t* ok =
+      makeButton(bootNoticeOverlay, "OK", onDismissBootNotice, kColUpdateAction);
+  lv_obj_set_size(ok, 118, 32);
+  lv_obj_align(ok, LV_ALIGN_BOTTOM_MID, 0, -26);
+}
 
 #ifdef UI_SIMULATOR
 studio::InstanceId simDeviceAtDisplayIndex(size_t index) {
@@ -2276,6 +2711,7 @@ void simShowManage(studio::InstanceId instanceId) {
     buildDeviceModal();
   }
   removeArmed = false;
+  forgetArmed = false;
   disconnectArmed = false;
   refreshDeviceModal();
   lv_obj_clear_flag(deviceModal, LV_OBJ_FLAG_HIDDEN);
@@ -2299,7 +2735,13 @@ void simSubmitRename(const char* name) {
 void simCancelRename() { studio_ui::rename_prompt::cancel(); }
 
 void simRequestManagedDisconnect() { onDisconnect(nullptr); }
+void simRequestManagedForget() { onRepair(nullptr); }
 void simRequestManagedRemove() { onRemove(nullptr); }
+void simShowPortalConfirmation() { showPortalConfirm(); }
+void simDismissPortalConfirmation() { closePortalConfirm(); }
+void simSetCutGuard(bool enabled) {
+  studio::panelSettings().setCutGuard(enabled);
+}
 
 void simShowWifiSettings() { showSettingsView(SettingsView::Wifi); }
 void simShowWifiResults() {

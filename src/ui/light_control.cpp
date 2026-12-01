@@ -3,10 +3,13 @@
 #include <Arduino.h>
 #include <lvgl.h>
 
+#include <cstdio>
+
 #include "core/device_manager.h"
 #include "fonts/ui_fonts.h"
 #include "haptic_feedback.h"
 #include "ui/round_page.h"
+#include "ui/title_marquee.h"
 
 namespace light_control_ui {
 namespace {
@@ -41,16 +44,48 @@ lv_obj_t* status = nullptr;
 lv_obj_t* cctBody = nullptr;
 lv_obj_t* rgbBody = nullptr;
 lv_obj_t* kelvin = nullptr;
+lv_obj_t* kelvinValue = nullptr;
 lv_obj_t* tintRow = nullptr;
 lv_obj_t* tint = nullptr;
+lv_obj_t* tintValue = nullptr;
 lv_obj_t* cctBrightness = nullptr;
+lv_obj_t* cctBriValue = nullptr;
 lv_obj_t* wheel = nullptr;
 lv_obj_t* saturation = nullptr;
+lv_obj_t* satValueLabel = nullptr;
 lv_obj_t* rgbBrightness = nullptr;
+lv_obj_t* rgbBriValueLabel = nullptr;
 lv_obj_t* cctButton = nullptr;
 lv_obj_t* rgbButton = nullptr;
 lv_obj_t* powerButton = nullptr;
 lv_obj_t* powerLabel = nullptr;
+
+void updateNumericReadouts() {
+  char buf[16];
+  if (kelvinValue != nullptr) {
+    std::snprintf(buf, sizeof(buf), "%uK", static_cast<unsigned>(draftKelvin));
+    studio_ui::setLabelTextIfChanged(kelvinValue, buf);
+  }
+  if (tintValue != nullptr) {
+    std::snprintf(buf, sizeof(buf), "%+d", static_cast<int>(draftTint));
+    studio_ui::setLabelTextIfChanged(tintValue, buf);
+  }
+  if (cctBriValue != nullptr) {
+    std::snprintf(buf, sizeof(buf), "%u%%",
+                  static_cast<unsigned>(draftCctBrightness));
+    studio_ui::setLabelTextIfChanged(cctBriValue, buf);
+  }
+  if (satValueLabel != nullptr) {
+    std::snprintf(buf, sizeof(buf), "Sat %u%%",
+                  static_cast<unsigned>(draftSaturation));
+    studio_ui::setLabelTextIfChanged(satValueLabel, buf);
+  }
+  if (rgbBriValueLabel != nullptr) {
+    std::snprintf(buf, sizeof(buf), "Bri %u%%",
+                  static_cast<unsigned>(draftRgbBrightness));
+    studio_ui::setLabelTextIfChanged(rgbBriValueLabel, buf);
+  }
+}
 
 bool enqueue(studio::CommandType type, int value0 = 0, int value1 = 0,
              int value2 = 0) {
@@ -79,21 +114,30 @@ lv_obj_t* button(lv_obj_t* parent, const char* text, lv_event_cb_t callback,
 }
 
 lv_obj_t* sliderRow(lv_obj_t* parent, const char* text, int minimum,
-                    int maximum, lv_obj_t*& slider, lv_event_cb_t callback) {
+                    int maximum, lv_obj_t*& slider, lv_obj_t*& valueLabel,
+                    lv_event_cb_t callback) {
   lv_obj_t* row = lv_obj_create(parent);
-  lv_obj_set_size(row, 166, 28);
+  lv_obj_set_size(row, 168, 28);
   lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
   lv_obj_set_style_border_width(row, 0, 0);
   lv_obj_set_style_pad_all(row, 0, 0);
+  lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_t* label = lv_label_create(row);
   lv_label_set_text(label, text);
-  lv_obj_set_style_text_font(label, UI_FONT_14, 0);
+  lv_obj_set_style_text_font(label, UI_FONT_12, 0);
+  lv_obj_set_style_text_color(label, lv_color_hex(kMuted), 0);
   lv_obj_align(label, LV_ALIGN_LEFT_MID, 0, 0);
   slider = lv_slider_create(row);
-  lv_obj_set_size(slider, 104, 10);
-  lv_obj_align(slider, LV_ALIGN_RIGHT_MID, 0, 0);
+  lv_obj_set_size(slider, 84, 10);
+  lv_obj_align(slider, LV_ALIGN_LEFT_MID, 32, 0);
   lv_slider_set_range(slider, minimum, maximum);
   lv_obj_add_event_cb(slider, callback, LV_EVENT_VALUE_CHANGED, nullptr);
+  valueLabel = lv_label_create(row);
+  lv_obj_set_width(valueLabel, 46);
+  lv_obj_set_style_text_align(valueLabel, LV_TEXT_ALIGN_RIGHT, 0);
+  lv_obj_set_style_text_font(valueLabel, UI_FONT_12, 0);
+  lv_obj_set_style_text_color(valueLabel, lv_color_hex(kText), 0);
+  lv_obj_align(valueLabel, LV_ALIGN_RIGHT_MID, 0, 0);
   return row;
 }
 
@@ -110,6 +154,7 @@ void capture() {
     draftKelvin = lv_slider_get_value(kelvin);
     draftTint = lv_slider_get_value(tint);
   }
+  updateNumericReadouts();
 }
 
 void restore() {
@@ -127,6 +172,7 @@ void restore() {
     lv_slider_set_value(cctBrightness, draftCctBrightness, LV_ANIM_OFF);
   }
   syncing = false;
+  updateNumericReadouts();
 }
 
 void renderMode(const studio::LightControlState& state) {
@@ -227,9 +273,9 @@ void ensure() {
   lv_obj_set_style_pad_all(cctBody, 2, 0);
   lv_obj_set_style_pad_row(cctBody, 0, 0);
   lv_obj_set_flex_flow(cctBody, LV_FLEX_FLOW_COLUMN);
-  sliderRow(cctBody, "K", 2300, 10000, kelvin, markDirty);
-  tintRow = sliderRow(cctBody, "Tint", -1000, 1000, tint, markDirty);
-  sliderRow(cctBody, "Bri", 0, 100, cctBrightness, markDirty);
+  sliderRow(cctBody, "K", 2300, 10000, kelvin, kelvinValue, markDirty);
+  tintRow = sliderRow(cctBody, "Tint", -1000, 1000, tint, tintValue, markDirty);
+  sliderRow(cctBody, "Bri", 0, 100, cctBrightness, cctBriValue, markDirty);
   rgbBody = lv_obj_create(screen);
   lv_obj_set_size(rgbBody, 174, 88);
   lv_obj_align(rgbBody, LV_ALIGN_TOP_MID, 0, 103);
@@ -240,19 +286,21 @@ void ensure() {
   lv_obj_set_size(wheel, 72, 72);
   lv_obj_align(wheel, LV_ALIGN_LEFT_MID, 5, 0);
   lv_obj_add_event_cb(wheel, markDirty, LV_EVENT_VALUE_CHANGED, nullptr);
-  lv_obj_t* satLabel = lv_label_create(rgbBody);
-  lv_label_set_text(satLabel, "Sat");
-  lv_obj_align(satLabel, LV_ALIGN_TOP_RIGHT, -55, 6);
+  satValueLabel = lv_label_create(rgbBody);
+  lv_label_set_text(satValueLabel, "Sat 100%");
+  lv_obj_set_style_text_font(satValueLabel, UI_FONT_12, 0);
+  lv_obj_align(satValueLabel, LV_ALIGN_TOP_RIGHT, -3, 6);
   saturation = lv_slider_create(rgbBody);
-  lv_obj_set_size(saturation, 72, 8);
+  lv_obj_set_size(saturation, 76, 8);
   lv_obj_align(saturation, LV_ALIGN_TOP_RIGHT, -3, 25);
   lv_slider_set_range(saturation, 0, 100);
   lv_obj_add_event_cb(saturation, markDirty, LV_EVENT_VALUE_CHANGED, nullptr);
-  lv_obj_t* briLabel = lv_label_create(rgbBody);
-  lv_label_set_text(briLabel, "Bri");
-  lv_obj_align(briLabel, LV_ALIGN_TOP_RIGHT, -55, 43);
+  rgbBriValueLabel = lv_label_create(rgbBody);
+  lv_label_set_text(rgbBriValueLabel, "Bri 50%");
+  lv_obj_set_style_text_font(rgbBriValueLabel, UI_FONT_12, 0);
+  lv_obj_align(rgbBriValueLabel, LV_ALIGN_TOP_RIGHT, -3, 43);
   rgbBrightness = lv_slider_create(rgbBody);
-  lv_obj_set_size(rgbBrightness, 72, 8);
+  lv_obj_set_size(rgbBrightness, 76, 8);
   lv_obj_align(rgbBrightness, LV_ALIGN_TOP_RIGHT, -3, 62);
   lv_slider_set_range(rgbBrightness, 0, 100);
   lv_obj_add_event_cb(rgbBrightness, markDirty, LV_EVENT_VALUE_CHANGED, nullptr);
@@ -268,8 +316,9 @@ void refresh() {
       studio::devices().runtimeState(instanceId);
   studio::LightControlState state;
   if (!studio::devices().lightControlState(instanceId, state)) return;
-  lv_label_set_text(title, record != nullptr ? record->displayName : "Light");
-  lv_label_set_text(status, state.commandPending ? "Sending..."
+  studio_ui::setLabelTextIfChanged(
+      title, record != nullptr ? record->displayName : "Light");
+  studio_ui::setLabelTextIfChanged(status, state.commandPending ? "Sending..."
                             : state.commandFailed ? "Action failed"
                                                   : state.status);
   lv_obj_set_style_text_color(
@@ -289,12 +338,14 @@ void refresh() {
     initialized = true;
     restore();
   }
+  updateNumericReadouts();
   renderMode(state);
   if (state.supportsPower) lv_obj_clear_flag(powerButton, LV_OBJ_FLAG_HIDDEN);
   else lv_obj_add_flag(powerButton, LV_OBJ_FLAG_HIDDEN);
   lv_obj_set_style_bg_color(powerButton,
                             lv_color_hex(state.on ? kDanger : kAccent), 0);
-  lv_label_set_text(powerLabel, state.on ? "TURN OFF" : "TURN ON");
+  studio_ui::setLabelTextIfChanged(powerLabel,
+                                   state.on ? "TURN OFF" : "TURN ON");
   const bool enabled = state.available && runtime.protocolReady &&
                        !state.commandPending;
   lv_obj_t* controls[] = {kelvin, tint, cctBrightness, wheel, saturation,
@@ -339,9 +390,10 @@ void hide() { visible = false; instanceId = studio::kInvalidInstanceId; }
 void release() {
   if (visible || screen == nullptr) return;
   lv_obj_del(screen);
-  screen = title = status = cctBody = rgbBody = kelvin = tintRow = tint =
-      cctBrightness = wheel = saturation = rgbBrightness = cctButton =
-      rgbButton = powerButton = powerLabel = nullptr;
+  screen = title = status = cctBody = rgbBody = kelvin = kelvinValue =
+      tintRow = tint = tintValue = cctBrightness = cctBriValue = wheel =
+      saturation = satValueLabel = rgbBrightness = rgbBriValueLabel =
+      cctButton = rgbButton = powerButton = powerLabel = nullptr;
 }
 bool active() { return visible; }
 void tick() {

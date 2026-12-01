@@ -28,6 +28,13 @@ struct View {
   bool powerEnabled = false;
 };
 
+enum class TallyState : uint8_t {
+  Off,
+  ConfirmedRed,
+  Amber,
+  AlertPulse,
+};
+
 struct Callbacks {
   void (*onBack)() = nullptr;
   void (*onAction)() = nullptr;
@@ -46,5 +53,12 @@ void destroyIdle();
 bool ownedBy(Owner owner);
 lv_obj_t* screen();
 void apply(const View& view);
+void setTally(TallyState state, bool showTimer, uint32_t elapsedSec,
+              bool cutConfirmArmed);
+void showLeaveGuard(void (*onStop)(), void (*onLeave)(), void (*onCancel)());
+void closeLeaveGuard();
+bool leaveGuardActive();
+bool blocksBackNavigation();
+bool consumeActionHoldCut(uint32_t nowMs, uint32_t holdMs);
 
 }  // namespace recorder_shell
