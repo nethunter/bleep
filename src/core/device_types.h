@@ -128,6 +128,7 @@ struct DeviceCommand {
   int value0 = 0;
   int value1 = 0;
   int value2 = 0;
+  bool trackResult = false;
 };
 
 enum class CommandStatus : uint8_t {
@@ -157,6 +158,9 @@ struct DeviceRuntimeState {
   bool commandFailed = false;
   bool recordingConfirmed = false;
   bool recording = false;
+  // Active motor motion (for example Shark Nano II running a keypoint move or
+  // manual track); LRU eviction and ownerless drop parking never interrupt it.
+  bool motionActive = false;
   // The peer accepts the radio link but refuses this panel (for example a
   // camera whose smartphone registration now belongs to another remote).
   // Retrying cannot succeed until the operator re-pairs.

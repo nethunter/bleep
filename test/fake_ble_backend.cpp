@@ -33,6 +33,16 @@ void FakeBleBackend::stopScan() {
   scanning_ = false;
 }
 
+bool FakeBleBackend::setScanDuty(uint16_t intervalUnits, uint16_t windowUnits) {
+  if (!initialized_ || intervalUnits == 0 || windowUnits == 0 ||
+      windowUnits > intervalUnits) {
+    return false;
+  }
+  lastScanInterval_ = intervalUnits;
+  lastScanWindow_ = windowUnits;
+  return true;
+}
+
 bool FakeBleBackend::createLink(LinkHandle link, uint16_t connectTimeoutMs) {
   const size_t index = slotIndex(link);
   if (!initialized_ || index >= CONFIG_MAX_ACTIVE_LINKS ||
@@ -52,6 +62,24 @@ void FakeBleBackend::destroyLink(LinkHandle link) {
   const size_t index = slotIndex(link);
   if (index < CONFIG_MAX_ACTIVE_LINKS) {
     slots_[index] = {};
+  }
+}
+
+bool FakeBleBackend::setPreferredConnectionParameters(
+    LinkHandle link, const ConnectionParameters& parameters) {
+  const size_t index = slotIndex(link);
+  if (index >= CONFIG_MAX_ACTIVE_LINKS || !slots_[index].created) {
+    return false;
+  }
+  ++slots_[index].preferredParameterCalls;
+  slots_[index].lastPreferredParameters = parameters;
+  return true;
+}
+
+void FakeBleBackend::invalidateAttributeCache(LinkHandle link) {
+  const size_t index = slotIndex(link);
+  if (index < CONFIG_MAX_ACTIVE_LINKS && slots_[index].created) {
+    ++slots_[index].cacheInvalidateCalls;
   }
 }
 
@@ -171,12 +199,35 @@ uint32_t FakeBleBackend::parameterUpdateCalls(LinkHandle link) const {
              : 0;
 }
 
+uint32_t FakeBleBackend::preferredParameterCalls(LinkHandle link) const {
+  const size_t index = slotIndex(link);
+  return index < CONFIG_MAX_ACTIVE_LINKS
+             ? slots_[index].preferredParameterCalls
+             : 0;
+}
+
+uint32_t FakeBleBackend::cacheInvalidateCalls(LinkHandle link) const {
+  const size_t index = slotIndex(link);
+  return index < CONFIG_MAX_ACTIVE_LINKS
+             ? slots_[index].cacheInvalidateCalls
+             : 0;
+}
+
 const ConnectionParameters& FakeBleBackend::lastParameters(
     LinkHandle link) const {
   static const ConnectionParameters empty;
   const size_t index = slotIndex(link);
   return index < CONFIG_MAX_ACTIVE_LINKS ? slots_[index].lastParameters
                                          : empty;
+}
+
+const ConnectionParameters& FakeBleBackend::lastPreferredParameters(
+    LinkHandle link) const {
+  static const ConnectionParameters empty;
+  const size_t index = slotIndex(link);
+  return index < CONFIG_MAX_ACTIVE_LINKS
+             ? slots_[index].lastPreferredParameters
+             : empty;
 }
 
 }  // namespace studio::ble

@@ -47,23 +47,37 @@ struct StoreData {
   uint8_t nodeCount = 0;
 };
 
+class ISequenceBackend {
+ public:
+  virtual ~ISequenceBackend() = default;
+  virtual bool readSequence(uint32_t& highWater) = 0;
+  virtual bool writeSequence(uint32_t highWater) = 0;
+};
+
 class Store {
  public:
   static constexpr uint16_t kSchemaVersion = 3;
   static constexpr size_t kMaxBlobSize = 2048;
 
-  explicit Store(IConfigBackend& backend) : backend_(backend) {}
+  explicit Store(IConfigBackend& backend,
+                 ISequenceBackend* sequenceBackend = nullptr)
+      : backend_(backend), sequenceBackend_(sequenceBackend) {}
   ConfigLoadStatus load(StoreData& data);
   bool save(const StoreData& data);
+  bool saveSequenceHighWater(const StoreData& data);
 
  private:
   IConfigBackend& backend_;
+  ISequenceBackend* sequenceBackend_ = nullptr;
 };
 
 class SequenceAllocator {
  public:
   bool begin(Store& store, StoreData& data);
+  void restore(uint32_t cursor, uint32_t limit);
   bool next(uint32_t& sequence);
+  uint32_t cursor() const { return cursor_; }
+  uint32_t limit() const { return limit_; }
   uint32_t remaining() const { return limit_ > cursor_ ? limit_ - cursor_ : 0; }
 
  private:

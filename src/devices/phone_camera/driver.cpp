@@ -10,6 +10,7 @@
 #include "core/ble/peripheral_dispatcher.h"
 #include "devices/camera_peripheral/gatt.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/portmacro.h"
 #include "freertos/queue.h"
 
 namespace studio {
@@ -17,10 +18,10 @@ namespace {
 
 constexpr uint16_t kInvalidConnHandle = 0xffff;
 constexpr uint32_t kReleaseDelayMs = 120;
+constexpr size_t kMaxOwnedHandles = 4;
 }  // namespace
 
-class PhoneCameraDriver::Runtime : public ble::BleCentralDelegate,
-                                   public ble::PeripheralListener {
+class PhoneCameraDriver::Runtime : public ble::PeripheralListener {
  public:
   enum class EventType : uint8_t { Connected, Authenticated, Disconnected };
   struct Event {
@@ -32,13 +33,14 @@ class PhoneCameraDriver::Runtime : public ble::BleCentralDelegate,
   };
 
   bool begin() {
-    if (initialized_) return true;
+    if (initialized_) {
+      shutdownPending_ = false;
+      return true;
+    }
     queue_ = xQueueCreate(12, sizeof(Event));
     if (queue_ == nullptr) return false;
-    ble::ConnectPolicy policy;
-    policy.diagnosticTag = "phone_hid_radio";
-    radioHandle_ = ble::bleCentral().acquire(*this, policy);
-    if (radioHandle_ == ble::kInvalidLinkHandle) {
+    radioRetained_ = ble::bleCentral().retainRadio();
+    if (!radioRetained_) {
       vQueueDelete(queue_);
       queue_ = nullptr;
       return false;
@@ -54,7 +56,17 @@ class PhoneCameraDriver::Runtime : public ble::BleCentralDelegate,
     }
     input_ = services.phoneInput;
     initialized_ = input_ != nullptr;
-    return initialized_;
+    shutdownPending_ = false;
+    if (!initialized_) return failBegin();
+    return true;
+  }
+
+  bool isInitialized() const { return initialized_; }
+
+  void cancelShutdown() {
+    if (initialized_) {
+      shutdownPending_ = false;
+    }
   }
 
   bool advertise(const void* owner, const char* peerAddress,
@@ -80,6 +92,15 @@ class PhoneCameraDriver::Runtime : public ble::BleCentralDelegate,
            input_->notify(&report, 1, connHandle);
   }
 
+  void disconnectOwnedHandle(uint16_t connHandle) {
+    if (connHandle == kInvalidConnHandle) return;
+    removeOwnedHandle(connHandle);
+    if (server_ != nullptr && isPeerConnected(connHandle)) {
+      recordDisconnectingHandle(connHandle);
+      server_->disconnect(connHandle);
+    }
+  }
+
   bool pop(Event& event) {
     return queue_ != nullptr && xQueueReceive(queue_, &event, 0) == pdTRUE;
   }
@@ -87,21 +108,34 @@ class PhoneCameraDriver::Runtime : public ble::BleCentralDelegate,
   void shutdown() {
     if (shutdownPending_) return;
     shutdownPending_ = true;
+    uint16_t handles[kMaxOwnedHandles];
+    portENTER_CRITICAL(&handleMux_);
+    for (size_t i = 0; i < kMaxOwnedHandles; ++i) {
+      handles[i] = ownedHandles_[i];
+      ownedHandles_[i] = kInvalidConnHandle;
+    }
+    portEXIT_CRITICAL(&handleMux_);
     if (server_ != nullptr) {
-      const std::vector<uint16_t> peers = server_->getPeerDevices();
-      for (uint16_t handle : peers) server_->disconnect(handle);
+      for (uint16_t handle : handles) {
+        if (handle != kInvalidConnHandle && isPeerConnected(handle)) {
+          recordDisconnectingHandle(handle);
+          server_->disconnect(handle);
+        }
+      }
     }
   }
 
   bool finishShutdown() {
-    if (!shutdownPending_ || (server_ != nullptr && server_->getConnectedCount() != 0)) {
+    if (!shutdownPending_ || hasPendingOwnedDisconnects()) {
       return false;
     }
     ble::unregisterPeripheralListener(this);
     input_ = nullptr;
     server_ = nullptr;
-    ble::bleCentral().release(radioHandle_);
-    radioHandle_ = ble::kInvalidLinkHandle;
+    if (radioRetained_) {
+      ble::bleCentral().releaseRadio();
+      radioRetained_ = false;
+    }
     if (queue_ != nullptr) vQueueDelete(queue_);
     queue_ = nullptr;
     initialized_ = false;
@@ -109,15 +143,14 @@ class PhoneCameraDriver::Runtime : public ble::BleCentralDelegate,
     return true;
   }
 
-  void onBleAdvertisement(ble::LinkHandle,
-                          const ble::Advertisement&) override {}
-  void onBleEvent(ble::LinkHandle, const ble::Event&) override {}
   bool acceptsPeripheralPeer(const char*) const override { return false; }
   bool defaultPeripheralPeer() const override { return true; }
   void onPeripheralConnected(NimBLEConnInfo& info) override {
+    addOwnedHandle(info.getConnHandle());
     push(EventType::Connected, info, true);
   }
   void onPeripheralDisconnected(NimBLEConnInfo& info) override {
+    removeOwnedHandle(info.getConnHandle());
     push(EventType::Disconnected, info, true);
   }
   void onPeripheralAuthentication(NimBLEConnInfo& info) override {
@@ -127,8 +160,82 @@ class PhoneCameraDriver::Runtime : public ble::BleCentralDelegate,
  private:
   bool failBegin() {
     shutdownPending_ = true;
+    for (uint16_t& handle : disconnectingHandles_) handle = kInvalidConnHandle;
     finishShutdown();
     return false;
+  }
+
+  void addOwnedHandle(uint16_t handle) {
+    if (handle == kInvalidConnHandle) return;
+    portENTER_CRITICAL(&handleMux_);
+    for (uint16_t existing : ownedHandles_) {
+      if (existing == handle) {
+        portEXIT_CRITICAL(&handleMux_);
+        return;
+      }
+    }
+    for (uint16_t& slot : ownedHandles_) {
+      if (slot == kInvalidConnHandle) {
+        slot = handle;
+        break;
+      }
+    }
+    portEXIT_CRITICAL(&handleMux_);
+  }
+
+  void removeOwnedHandle(uint16_t handle) {
+    if (handle == kInvalidConnHandle) return;
+    portENTER_CRITICAL(&handleMux_);
+    for (uint16_t& slot : ownedHandles_) {
+      if (slot == handle) slot = kInvalidConnHandle;
+    }
+    portEXIT_CRITICAL(&handleMux_);
+  }
+
+  void recordDisconnectingHandle(uint16_t handle) {
+    for (uint16_t existing : disconnectingHandles_) {
+      if (existing == handle) return;
+    }
+    for (uint16_t& slot : disconnectingHandles_) {
+      if (slot == kInvalidConnHandle) {
+        slot = handle;
+        return;
+      }
+    }
+  }
+
+  bool isPeerConnected(uint16_t handle) const {
+    if (server_ == nullptr || handle == kInvalidConnHandle) return false;
+    const std::vector<uint16_t> peers = server_->getPeerDevices();
+    for (uint16_t peer : peers) {
+      if (peer == handle) return true;
+    }
+    return false;
+  }
+
+  bool hasPendingOwnedDisconnects() {
+    if (server_ == nullptr) {
+      for (uint16_t& slot : disconnectingHandles_) slot = kInvalidConnHandle;
+      return false;
+    }
+    const std::vector<uint16_t> peers = server_->getPeerDevices();
+    bool pending = false;
+    for (uint16_t& slot : disconnectingHandles_) {
+      if (slot == kInvalidConnHandle) continue;
+      bool stillConnected = false;
+      for (uint16_t peer : peers) {
+        if (peer == slot) {
+          stillConnected = true;
+          break;
+        }
+      }
+      if (!stillConnected) {
+        slot = kInvalidConnHandle;
+      } else {
+        pending = true;
+      }
+    }
+    return pending;
   }
 
   void push(EventType type, NimBLEConnInfo& info, bool succeeded) {
@@ -145,10 +252,17 @@ class PhoneCameraDriver::Runtime : public ble::BleCentralDelegate,
     xQueueSend(queue_, &event, 0);
   }
 
+  mutable portMUX_TYPE handleMux_ = portMUX_INITIALIZER_UNLOCKED;
+  uint16_t ownedHandles_[kMaxOwnedHandles] = {
+      kInvalidConnHandle, kInvalidConnHandle, kInvalidConnHandle,
+      kInvalidConnHandle};
+  uint16_t disconnectingHandles_[kMaxOwnedHandles] = {
+      kInvalidConnHandle, kInvalidConnHandle, kInvalidConnHandle,
+      kInvalidConnHandle};
   QueueHandle_t queue_ = nullptr;
   NimBLEServer* server_ = nullptr;
   NimBLECharacteristic* input_ = nullptr;
-  ble::LinkHandle radioHandle_ = ble::kInvalidLinkHandle;
+  bool radioRetained_ = false;
   bool initialized_ = false;
   bool shutdownPending_ = false;
 };
@@ -187,11 +301,29 @@ bool PhoneCameraDriver::activate(const DeviceRecord& record) {
       runtime_ = nullptr;
       return false;
     }
+  } else {
+    runtime_->cancelShutdown();
+    if (!runtime_->isInitialized() && !runtime_->begin()) {
+      delete runtime_;
+      runtime_ = nullptr;
+      return false;
+    }
   }
   for (Session*& session : sessions_) {
     if (session != nullptr) continue;
     session = new (std::nothrow) Session;
-    if (session == nullptr) return false;
+    if (session == nullptr) {
+      bool any = false;
+      for (Session* candidate : sessions_) any |= candidate != nullptr;
+      if (!any) {
+        runtime_->shutdown();
+        if (runtime_->finishShutdown()) {
+          delete runtime_;
+          runtime_ = nullptr;
+        }
+      }
+      return false;
+    }
     session->instanceId = record.instanceId;
     session->paired = record.paired && record.bleAddress[0] != '\0';
     session->addressType = record.bleAddressType;
@@ -211,7 +343,12 @@ void PhoneCameraDriver::deactivate(InstanceId id) {
   if (session == nullptr) return;
   for (Session*& candidate : sessions_) {
     if (candidate == session) {
-      if (runtime_ != nullptr) runtime_->stopAdvertising(candidate);
+      if (runtime_ != nullptr) {
+        runtime_->stopAdvertising(candidate);
+        if (candidate->connHandle != kInvalidConnHandle) {
+          runtime_->disconnectOwnedHandle(candidate->connHandle);
+        }
+      }
       delete candidate;
       candidate = nullptr;
       break;
@@ -219,7 +356,13 @@ void PhoneCameraDriver::deactivate(InstanceId id) {
   }
   bool any = false;
   for (Session* candidate : sessions_) any |= candidate != nullptr;
-  if (!any && runtime_ != nullptr) runtime_->shutdown();
+  if (!any && runtime_ != nullptr) {
+    runtime_->shutdown();
+    if (runtime_->finishShutdown()) {
+      delete runtime_;
+      runtime_ = nullptr;
+    }
+  }
 }
 
 void PhoneCameraDriver::loop() {

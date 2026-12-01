@@ -15,9 +15,21 @@ class IBleCentralBackend {
   virtual bool startScan() = 0;
   virtual void stopScan() = 0;
   virtual bool scanRunning() const = 0;
+  virtual bool setScanDuty(uint16_t intervalUnits, uint16_t windowUnits) {
+    (void)intervalUnits;
+    (void)windowUnits;
+    return true;
+  }
 
   virtual bool createLink(LinkHandle link, uint16_t connectTimeoutMs) = 0;
   virtual void destroyLink(LinkHandle link) = 0;
+  virtual bool setPreferredConnectionParameters(
+      LinkHandle link, const ConnectionParameters& parameters) {
+    (void)link;
+    (void)parameters;
+    return true;
+  }
+  virtual void invalidateAttributeCache(LinkHandle link) { (void)link; }
   virtual bool connect(LinkHandle link, const Address& address,
                        SecurityPolicy security) = 0;
   virtual void disconnect(LinkHandle link) = 0;

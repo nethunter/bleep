@@ -1,11 +1,20 @@
 #include "core/mesh/mesh_store.h"
 
 #include <cstring>
+#include <new>
 
 #include "core/blob_codec.h"
 
 namespace studio::mesh {
 namespace {
+
+struct HeapBlob {
+  uint8_t* bytes = nullptr;
+  explicit HeapBlob(size_t size) : bytes(new (std::nothrow) uint8_t[size]) {
+    if (bytes != nullptr) std::memset(bytes, 0, size);
+  }
+  ~HeapBlob() { delete[] bytes; }
+};
 
 constexpr uint8_t kMagic[] = {'A', 'M', 'S', 'H'};
 constexpr size_t kHeaderSize = 8;
@@ -89,15 +98,16 @@ void encodeNode(BlobWriter& writer, const NodeRecord& node) {
 
 ConfigLoadStatus Store::load(StoreData& data) {
   data = StoreData{};
-  uint8_t blob[kMaxBlobSize] = {};
-  const size_t length = backend_.read(blob, sizeof(blob));
+  HeapBlob blob(kMaxBlobSize);
+  if (blob.bytes == nullptr) return ConfigLoadStatus::Corrupt;
+  const size_t length = backend_.read(blob.bytes, kMaxBlobSize);
   if (length == 0) return ConfigLoadStatus::Missing;
   if (length < kHeaderSize + kNetworkSize + kChecksumSize ||
-      std::memcmp(blob, kMagic, sizeof(kMagic)) != 0) {
+      std::memcmp(blob.bytes, kMagic, sizeof(kMagic)) != 0) {
     return ConfigLoadStatus::Corrupt;
   }
 
-  BlobReader reader(blob + sizeof(kMagic), length - sizeof(kMagic));
+  BlobReader reader(blob.bytes + sizeof(kMagic), length - sizeof(kMagic));
   uint16_t version = 0;
   uint8_t count = 0;
   uint8_t reserved = 0;
@@ -108,10 +118,10 @@ ConfigLoadStatus Store::load(StoreData& data) {
     return ConfigLoadStatus::Corrupt;
   }
 
-  BlobReader checksumReader(blob + length - kChecksumSize, kChecksumSize);
+  BlobReader checksumReader(blob.bytes + length - kChecksumSize, kChecksumSize);
   uint32_t storedChecksum = 0;
   if (!checksumReader.u32(storedChecksum) ||
-      storedChecksum != fnv1a(blob, length - kChecksumSize) ||
+      storedChecksum != fnv1a(blob.bytes, length - kChecksumSize) ||
       !decodeNetwork(reader, data.network)) {
     data = StoreData{};
     return ConfigLoadStatus::Corrupt;
@@ -127,6 +137,14 @@ ConfigLoadStatus Store::load(StoreData& data) {
     data = StoreData{};
     return ConfigLoadStatus::Corrupt;
   }
+  if (sequenceBackend_ != nullptr) {
+    uint32_t persistedSeq = 0;
+    if (sequenceBackend_->readSequence(persistedSeq) &&
+        persistedSeq <= kSequenceMaximum &&
+        persistedSeq > data.network.sequenceHighWater) {
+      data.network.sequenceHighWater = persistedSeq;
+    }
+  }
   return ConfigLoadStatus::Loaded;
 }
 
@@ -136,8 +154,9 @@ bool Store::save(const StoreData& data) {
                         static_cast<size_t>(data.nodeCount) * kNodeSize +
                         kChecksumSize;
   if (length > kMaxBlobSize) return false;
-  uint8_t blob[kMaxBlobSize] = {};
-  BlobWriter writer(blob, length);
+  HeapBlob blob(length);
+  if (blob.bytes == nullptr) return false;
+  BlobWriter writer(blob.bytes, length);
   writer.bytes(kMagic, sizeof(kMagic));
   writer.u16(kSchemaVersion);
   writer.u8(data.nodeCount);
@@ -146,9 +165,26 @@ bool Store::save(const StoreData& data) {
   for (uint8_t index = 0; index < data.nodeCount; ++index) {
     encodeNode(writer, data.nodes[index]);
   }
-  writer.u32(fnv1a(blob, length - kChecksumSize));
-  return writer.valid() && writer.size() == length &&
-         backend_.write(blob, length);
+  writer.u32(fnv1a(blob.bytes, length - kChecksumSize));
+  if (!writer.valid() || writer.size() != length ||
+      !backend_.write(blob.bytes, length)) {
+    return false;
+  }
+  if (sequenceBackend_ != nullptr) {
+    uint32_t persistedSeq = 0;
+    if (!sequenceBackend_->readSequence(persistedSeq) ||
+        data.network.sequenceHighWater > persistedSeq) {
+      sequenceBackend_->writeSequence(data.network.sequenceHighWater);
+    }
+  }
+  return true;
+}
+
+bool Store::saveSequenceHighWater(const StoreData& data) {
+  if (sequenceBackend_ != nullptr) {
+    return sequenceBackend_->writeSequence(data.network.sequenceHighWater);
+  }
+  return save(data);
 }
 
 bool SequenceAllocator::begin(Store& store, StoreData& data) {
@@ -158,15 +194,27 @@ bool SequenceAllocator::begin(Store& store, StoreData& data) {
   return true;
 }
 
+void SequenceAllocator::restore(uint32_t cursor, uint32_t limit) {
+  if (data_ == nullptr) return;
+  if (limit == data_->network.sequenceHighWater && cursor <= limit) {
+    cursor_ = cursor;
+    limit_ = limit;
+  }
+}
+
 bool SequenceAllocator::reserve() {
   if (store_ == nullptr || data_ == nullptr || cursor_ >= kSequenceMaximum) {
     return false;
   }
+  const uint32_t previousHighWater = data_->network.sequenceHighWater;
   const uint32_t nextLimit = cursor_ > kSequenceMaximum - kSequenceBlockSize
                                  ? kSequenceMaximum
                                  : cursor_ + kSequenceBlockSize;
   data_->network.sequenceHighWater = nextLimit;
-  if (!store_->save(*data_)) return false;
+  if (!store_->saveSequenceHighWater(*data_)) {
+    data_->network.sequenceHighWater = previousHighWater;
+    return false;
+  }
   limit_ = nextLimit;
   return true;
 }

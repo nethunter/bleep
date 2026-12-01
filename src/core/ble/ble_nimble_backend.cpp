@@ -7,7 +7,12 @@
 #include <new>
 #include <string>
 
+#include "core/ble/peripheral_dispatcher.h"
+#if CONFIG_DRIVER_INSTA360 || CONFIG_DRIVER_PHONE_CAMERA
+#include "devices/camera_peripheral/gatt.h"
+#endif
 #include "freertos/FreeRTOS.h"
+#include "freertos/portmacro.h"
 #include "freertos/queue.h"
 
 namespace studio::ble {
@@ -119,9 +124,13 @@ struct BleNimbleBackend::Impl {
     ClientCallbacks* callbacks = nullptr;
     SecurityPolicy security = SecurityPolicy::None;
     Address pendingAddress;
+    Address cachedPeerAddress;
+    ConnectionParameters preferredParameters;
     uint16_t connectTimeoutMs = 0;
     bool linkCreated = false;
     bool connectPending = false;
+    bool hasCachedPeerAddress = false;
+    bool forceDeleteAttributes = false;
     uint32_t generation = 0;
   };
 
@@ -174,6 +183,17 @@ struct BleNimbleBackend::Impl {
       case SecurityPolicy::BondSecure:
         NimBLEDevice::setSecurityAuth(true, true, true);
         break;
+    }
+  }
+
+  void clearSecurityFor(LinkHandle link) {
+    if (activeSecurity == link) {
+      activeSecurity = kInvalidLinkHandle;
+    }
+    for (LinkHandle& queued : securityQueue) {
+      if (queued == link) {
+        queued = kInvalidLinkHandle;
+      }
     }
   }
 
@@ -254,8 +274,37 @@ struct BleNimbleBackend::Impl {
     client->setClientCallbacks(callbacks, false);
     client->setConnectTimeout(slots[index].connectTimeoutMs);
     client->setConnectRetries(0);
+    if (slots[index].preferredParameters.configured()) {
+      const ConnectionParameters& params = slots[index].preferredParameters;
+      client->setConnectionParams(params.minInterval, params.maxInterval,
+                                  params.latency, params.supervisionTimeout);
+    }
+    portENTER_CRITICAL(&slotMux);
     slots[index].client = client;
+    portEXIT_CRITICAL(&slotMux);
     return true;
+  }
+
+  bool connectClient(size_t index, const Address& address) {
+    Slot& slot = slots[index];
+    if (slot.client == nullptr) {
+      return false;
+    }
+    if (slot.preferredParameters.configured()) {
+      const ConnectionParameters& params = slot.preferredParameters;
+      slot.client->setConnectionParams(params.minInterval, params.maxInterval,
+                                       params.latency,
+                                       params.supervisionTimeout);
+    }
+    const bool samePeer =
+        slot.hasCachedPeerAddress && !slot.forceDeleteAttributes &&
+        addressEqual(slot.cachedPeerAddress, address);
+    const bool deleteAttributes = !samePeer;
+    slot.cachedPeerAddress = address;
+    slot.hasCachedPeerAddress = true;
+    slot.forceDeleteAttributes = false;
+    NimBLEAddress peer(std::string(address.value), address.type);
+    return slot.client->connect(peer, deleteAttributes, true, true);
   }
 
   void advancePendingClients() {
@@ -266,9 +315,8 @@ struct BleNimbleBackend::Impl {
         continue;
       }
       slot.connectPending = false;
-      NimBLEAddress peer(std::string(slot.pendingAddress.value),
-                         slot.pendingAddress.type);
-      if (!slot.client->connect(peer, true, true, true)) {
+      const Address address = slot.pendingAddress;
+      if (!connectClient(index, address)) {
         Event event;
         event.type = EventType::ConnectFailed;
         event.link = static_cast<LinkHandle>(index + 1);
@@ -283,9 +331,21 @@ struct BleNimbleBackend::Impl {
         NimBLEDevice::getCreatedClientCount() != 0) {
       return;
     }
-    NimBLEDevice::deinit(false);
+#if CONFIG_DRIVER_INSTA360 || CONFIG_DRIVER_PHONE_CAMERA
+    NimBLEServer* server = NimBLEDevice::getServer();
+    if (server != nullptr && server->getConnectedCount() != 0) {
+      return;
+    }
+#endif
+    NimBLEDevice::deinit(true);
+#if CONFIG_DRIVER_INSTA360 || CONFIG_DRIVER_PHONE_CAMERA
+    camera_peripheral::resetGattState();
+#endif
+    resetPeripheralDispatcher();
     initialized = false;
     shutdownPending = false;
+    scanIntervalUnits = CONFIG_BLE_SCAN_INTERVAL_UNITS;
+    scanWindowUnits = CONFIG_BLE_SCAN_WINDOW_UNITS;
     if (controlQueue != nullptr) {
       vQueueDelete(controlQueue);
       controlQueue = nullptr;
@@ -296,6 +356,7 @@ struct BleNimbleBackend::Impl {
     }
   }
 
+  mutable portMUX_TYPE slotMux = portMUX_INITIALIZER_UNLOCKED;
   Slot slots[CONFIG_MAX_ACTIVE_LINKS] = {};
   LinkHandle securityQueue[CONFIG_MAX_ACTIVE_LINKS] = {};
   SecurityPolicy securityPolicies[CONFIG_MAX_ACTIVE_LINKS] = {};
@@ -305,21 +366,34 @@ struct BleNimbleBackend::Impl {
   LinkHandle activeSecurity = kInvalidLinkHandle;
   uint32_t droppedControl = 0;
   uint32_t droppedAdvertisements = 0;
+  uint16_t scanIntervalUnits = CONFIG_BLE_SCAN_INTERVAL_UNITS;
+  uint16_t scanWindowUnits = CONFIG_BLE_SCAN_WINDOW_UNITS;
   bool initialized = false;
   bool shutdownPending = false;
 };
 
 NimBLEClient* BleNimbleBackend::Impl::clientFor(LinkHandle link) const {
   const size_t index = slotIndex(link);
-  return index < CONFIG_MAX_ACTIVE_LINKS ? slots[index].client : nullptr;
+  if (index >= CONFIG_MAX_ACTIVE_LINKS) {
+    return nullptr;
+  }
+  portENTER_CRITICAL(&slotMux);
+  NimBLEClient* client = slots[index].client;
+  portEXIT_CRITICAL(&slotMux);
+  return client;
 }
 
 uint32_t BleNimbleBackend::Impl::generationForClient(
     LinkHandle link, NimBLEClient* client) const {
   const size_t index = slotIndex(link);
-  return index < CONFIG_MAX_ACTIVE_LINKS && slots[index].client == client
-             ? slots[index].generation
-             : 0;
+  if (index >= CONFIG_MAX_ACTIVE_LINKS) {
+    return 0;
+  }
+  portENTER_CRITICAL(&slotMux);
+  const uint32_t gen =
+      slots[index].client == client ? slots[index].generation : 0;
+  portEXIT_CRITICAL(&slotMux);
+  return gen;
 }
 
 BleNimbleBackend::BleNimbleBackend() : impl_(nullptr) {}
@@ -378,9 +452,30 @@ bool BleNimbleBackend::begin() {
   NimBLEScan* scan = NimBLEDevice::getScan();
   scan->setScanCallbacks(&impl_->scanCallbacks, true);
   scan->setActiveScan(true);
-  scan->setInterval(CONFIG_BLE_SCAN_INTERVAL_UNITS);
-  scan->setWindow(CONFIG_BLE_SCAN_WINDOW_UNITS);
+  impl_->scanIntervalUnits = CONFIG_BLE_SCAN_INTERVAL_UNITS;
+  impl_->scanWindowUnits = CONFIG_BLE_SCAN_WINDOW_UNITS;
+  scan->setInterval(impl_->scanIntervalUnits);
+  scan->setWindow(impl_->scanWindowUnits);
   scan->setMaxResults(0);
+#if CONFIG_DRIVER_INSTA360 || CONFIG_DRIVER_PHONE_CAMERA
+  // Pre-register peripheral camera GATT services while zero connections or GAP
+  // procedures exist (ADR-036) so activating Insta360 or Phone Camera alongside
+  // active central links never hits NimBLE's GATT mutation guard.
+  NimBLEServer* server = NimBLEDevice::createServer();
+  camera_peripheral::GattServices peripheralServices;
+  if (server == nullptr ||
+      !camera_peripheral::ensureGattServices(server, peripheralServices)) {
+    NimBLEDevice::deinit(true);
+    camera_peripheral::resetGattState();
+    resetPeripheralDispatcher();
+    vQueueDelete(impl_->controlQueue);
+    vQueueDelete(impl_->advertisementQueue);
+    impl_->controlQueue = nullptr;
+    impl_->advertisementQueue = nullptr;
+    releaseImplIfIdle();
+    return false;
+  }
+#endif
   impl_->initialized = true;
   impl_->shutdownPending = false;
   return true;
@@ -427,7 +522,7 @@ void BleNimbleBackend::pump() {
 }
 
 bool BleNimbleBackend::startScan() {
-  if (!impl_->initialized) {
+  if (impl_ == nullptr || !impl_->initialized) {
     return false;
   }
   NimBLEScan* scan = NimBLEDevice::getScan();
@@ -439,27 +534,56 @@ bool BleNimbleBackend::startScan() {
 }
 
 void BleNimbleBackend::stopScan() {
-  if (impl_->initialized && NimBLEDevice::getScan()->isScanning()) {
+  if (impl_ != nullptr && impl_->initialized &&
+      NimBLEDevice::getScan()->isScanning()) {
     NimBLEDevice::getScan()->stop();
   }
 }
 
 bool BleNimbleBackend::scanRunning() const {
-  return impl_->initialized && NimBLEDevice::getScan()->isScanning();
+  return impl_ != nullptr && impl_->initialized &&
+         NimBLEDevice::getScan()->isScanning();
+}
+
+bool BleNimbleBackend::setScanDuty(uint16_t intervalUnits,
+                                   uint16_t windowUnits) {
+  if (impl_ == nullptr || !impl_->initialized || intervalUnits == 0 ||
+      windowUnits == 0 || windowUnits > intervalUnits) {
+    return false;
+  }
+  if (impl_->scanIntervalUnits == intervalUnits &&
+      impl_->scanWindowUnits == windowUnits) {
+    return true;
+  }
+  impl_->scanIntervalUnits = intervalUnits;
+  impl_->scanWindowUnits = windowUnits;
+  NimBLEScan* scan = NimBLEDevice::getScan();
+  if (scan == nullptr) {
+    return false;
+  }
+  scan->setInterval(intervalUnits);
+  scan->setWindow(windowUnits);
+  return true;
 }
 
 bool BleNimbleBackend::createLink(LinkHandle link,
                                   uint16_t connectTimeoutMs) {
   const size_t index = slotIndex(link);
-  if (!impl_->initialized || index >= CONFIG_MAX_ACTIVE_LINKS ||
-      impl_->slots[index].linkCreated) {
+  if (impl_ == nullptr || !impl_->initialized ||
+      index >= CONFIG_MAX_ACTIVE_LINKS || impl_->slots[index].linkCreated) {
     return false;
   }
+  portENTER_CRITICAL(&impl_->slotMux);
   impl_->slots[index].linkCreated = true;
   impl_->slots[index].connectTimeoutMs = connectTimeoutMs;
+  impl_->slots[index].preferredParameters = {};
+  impl_->slots[index].cachedPeerAddress = {};
+  impl_->slots[index].hasCachedPeerAddress = false;
+  impl_->slots[index].forceDeleteAttributes = false;
   if (++impl_->slots[index].generation == 0) {
     ++impl_->slots[index].generation;
   }
+  portEXIT_CRITICAL(&impl_->slotMux);
   // Failure here can simply mean the previous client for this slot is still
   // completing asynchronous deletion. pump() provisions the replacement as
   // soon as NimBLE releases capacity.
@@ -469,35 +593,59 @@ bool BleNimbleBackend::createLink(LinkHandle link,
 
 void BleNimbleBackend::destroyLink(LinkHandle link) {
   const size_t index = slotIndex(link);
-  if (index >= CONFIG_MAX_ACTIVE_LINKS ||
+  if (impl_ == nullptr || index >= CONFIG_MAX_ACTIVE_LINKS ||
       !impl_->slots[index].linkCreated) {
     return;
   }
+  portENTER_CRITICAL(&impl_->slotMux);
   NimBLEClient* client = impl_->slots[index].client;
   impl_->slots[index].client = nullptr;
   impl_->slots[index].linkCreated = false;
+  portEXIT_CRITICAL(&impl_->slotMux);
   impl_->slots[index].connectPending = false;
   impl_->slots[index].pendingAddress = {};
+  impl_->slots[index].cachedPeerAddress = {};
+  impl_->slots[index].hasCachedPeerAddress = false;
+  impl_->slots[index].forceDeleteAttributes = false;
+  impl_->slots[index].preferredParameters = {};
   // deleteClient schedules self-deletion after an async disconnect when
   // necessary. Keep our callbacks allocated in the slot until Impl teardown.
   if (client != nullptr) {
     NimBLEDevice::deleteClient(client);
   }
   impl_->slots[index].security = SecurityPolicy::None;
-  if (impl_->activeSecurity == link) {
-    impl_->activeSecurity = kInvalidLinkHandle;
+  impl_->clearSecurityFor(link);
+}
+
+bool BleNimbleBackend::setPreferredConnectionParameters(
+    LinkHandle link, const ConnectionParameters& parameters) {
+  const size_t index = slotIndex(link);
+  if (impl_ == nullptr || !parameters.configured() ||
+      index >= CONFIG_MAX_ACTIVE_LINKS || !impl_->slots[index].linkCreated) {
+    return false;
   }
-  for (LinkHandle& queued : impl_->securityQueue) {
-    if (queued == link) {
-      queued = kInvalidLinkHandle;
-    }
+  impl_->slots[index].preferredParameters = parameters;
+  if (impl_->slots[index].client != nullptr) {
+    impl_->slots[index].client->setConnectionParams(
+        parameters.minInterval, parameters.maxInterval, parameters.latency,
+        parameters.supervisionTimeout);
   }
+  return true;
+}
+
+void BleNimbleBackend::invalidateAttributeCache(LinkHandle link) {
+  const size_t index = slotIndex(link);
+  if (impl_ == nullptr || index >= CONFIG_MAX_ACTIVE_LINKS) {
+    return;
+  }
+  impl_->slots[index].forceDeleteAttributes = true;
+  impl_->slots[index].hasCachedPeerAddress = false;
 }
 
 bool BleNimbleBackend::connect(LinkHandle link, const Address& address,
                                SecurityPolicy security) {
   const size_t index = slotIndex(link);
-  if (index >= CONFIG_MAX_ACTIVE_LINKS ||
+  if (impl_ == nullptr || index >= CONFIG_MAX_ACTIVE_LINKS ||
       !impl_->slots[index].linkCreated) {
     return false;
   }
@@ -507,14 +655,18 @@ bool BleNimbleBackend::connect(LinkHandle link, const Address& address,
     impl_->slots[index].connectPending = true;
     return true;
   }
-  NimBLEAddress peer(std::string(address.value), address.type);
-  return impl_->slots[index].client->connect(peer, true, true, true);
+  return impl_->connectClient(index, address);
 }
 
 void BleNimbleBackend::disconnect(LinkHandle link) {
   const size_t index = slotIndex(link);
-  if (index >= CONFIG_MAX_ACTIVE_LINKS ||
-      impl_->slots[index].client == nullptr) {
+  if (impl_ == nullptr || index >= CONFIG_MAX_ACTIVE_LINKS) {
+    return;
+  }
+  impl_->slots[index].connectPending = false;
+  impl_->slots[index].pendingAddress = {};
+  impl_->clearSecurityFor(link);
+  if (impl_->slots[index].client == nullptr) {
     return;
   }
   if (impl_->slots[index].client->isConnected()) {
@@ -525,6 +677,9 @@ void BleNimbleBackend::disconnect(LinkHandle link) {
 }
 
 bool BleNimbleBackend::secure(LinkHandle link, SecurityPolicy security) {
+  if (impl_ == nullptr) {
+    return false;
+  }
   if (security == SecurityPolicy::None) {
     Event event;
     event.type = EventType::SecurityComplete;
@@ -544,10 +699,18 @@ bool BleNimbleBackend::secure(LinkHandle link, SecurityPolicy security) {
 bool BleNimbleBackend::updateConnectionParameters(
     LinkHandle link, const ConnectionParameters& parameters) {
   const size_t index = slotIndex(link);
-  if (!parameters.configured() || index >= CONFIG_MAX_ACTIVE_LINKS ||
+  if (impl_ == nullptr || !parameters.configured() ||
+      index >= CONFIG_MAX_ACTIVE_LINKS ||
       impl_->slots[index].client == nullptr ||
       !impl_->slots[index].client->isConnected()) {
     return false;
+  }
+  const NimBLEConnInfo info = impl_->slots[index].client->getConnInfo();
+  if (info.getConnInterval() >= parameters.minInterval &&
+      info.getConnInterval() <= parameters.maxInterval &&
+      info.getConnLatency() == parameters.latency &&
+      info.getConnTimeout() >= parameters.supervisionTimeout) {
+    return true;
   }
   return impl_->slots[index].client->updateConnParams(
       parameters.minInterval, parameters.maxInterval, parameters.latency,
@@ -555,18 +718,24 @@ bool BleNimbleBackend::updateConnectionParameters(
 }
 
 bool BleNimbleBackend::deleteBond(const Address& address) {
-  return impl_->initialized &&
+  return impl_ != nullptr && impl_->initialized &&
          NimBLEDevice::deleteBond(
              NimBLEAddress(std::string(address.value), address.type));
 }
 
 void* BleNimbleBackend::nativeClient(LinkHandle link) {
+  if (impl_ == nullptr) {
+    return nullptr;
+  }
   const size_t index = slotIndex(link);
   return index < CONFIG_MAX_ACTIVE_LINKS ? impl_->slots[index].client
                                          : nullptr;
 }
 
 bool BleNimbleBackend::popEvent(Event& event) {
+  if (impl_ == nullptr) {
+    return false;
+  }
   Impl::ControlEvent control;
   bool haveControl = false;
   while (impl_->controlQueue != nullptr &&
@@ -591,9 +760,10 @@ bool BleNimbleBackend::popEvent(Event& event) {
              xQueueReceive(impl_->advertisementQueue, &event, 0) != pdTRUE) {
     return false;
   }
-  if (event.type == EventType::SecurityComplete &&
-      event.link == impl_->activeSecurity) {
-    impl_->activeSecurity = kInvalidLinkHandle;
+  if (event.type == EventType::SecurityComplete ||
+      event.type == EventType::Disconnected ||
+      event.type == EventType::ConnectFailed) {
+    impl_->clearSecurityFor(event.link);
   }
   return true;
 }

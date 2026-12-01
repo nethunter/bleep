@@ -10,6 +10,9 @@ namespace {
 constexpr uint32_t kScanBurstMs = 4000;
 constexpr uint32_t kScanPauseMs = 1500;
 constexpr uint32_t kWakeScanContinuousMs = 15000;
+constexpr uint16_t kMinReadySupervisionTimeout = 500;
+constexpr uint16_t kInteractiveScanWindowUnits =
+    CONFIG_BLE_SCAN_INTERVAL_UNITS < 60 ? CONFIG_BLE_SCAN_INTERVAL_UNITS : 60;
 
 bool deadlineReached(uint32_t nowMs, uint32_t deadlineMs) {
   return static_cast<int32_t>(nowMs - deadlineMs) >= 0;
@@ -60,21 +63,21 @@ LinkHandle BleCentral::acquire(BleCentralDelegate& delegate,
     }
     const LinkHandle handle = handleFor(i);
     if (!backend_.createLink(handle, policy.connectTimeoutMs)) {
-      if (activeCount() == 0) {
-        backend_.shutdown();
-        begun_ = false;
-      }
+      shutdownIfIdle();
       return kInvalidLinkHandle;
     }
     slots_[i] = {};
     slots_[i].delegate = &delegate;
     slots_[i].policy = policy;
+    if (slots_[i].policy.readyParameters.configured() &&
+        slots_[i].policy.readyParameters.supervisionTimeout <
+            kMinReadySupervisionTimeout) {
+      slots_[i].policy.readyParameters.supervisionTimeout =
+          kMinReadySupervisionTimeout;
+    }
     return handle;
   }
-  if (activeCount() == 0) {
-    backend_.shutdown();
-    begun_ = false;
-  }
+  shutdownIfIdle();
   return kInvalidLinkHandle;
 }
 
@@ -94,7 +97,74 @@ void BleCentral::release(LinkHandle link) {
   clearClaim(link);
   *slot = {};
   updateScan();
-  if (activeCount() == 0 && begun_) {
+  shutdownIfIdle();
+}
+
+bool BleCentral::retainRadio() {
+  if (!begun_) {
+    if (!backend_.begin()) {
+      return false;
+    }
+    begun_ = true;
+  }
+  ++radioLeaseCount_;
+  return true;
+}
+
+void BleCentral::releaseRadio() {
+  if (radioLeaseCount_ > 0) {
+    --radioLeaseCount_;
+  }
+  updateScan();
+  shutdownIfIdle();
+}
+
+bool BleCentral::setRadioScanObserver(BleCentralDelegate* observer,
+                                      bool scanning) {
+  if (observer == nullptr) {
+    return false;
+  }
+  for (RadioScanObserver& entry : scanObservers_) {
+    if (entry.delegate == observer) {
+      entry.scanning = scanning;
+      if (!scanning) {
+        entry.delegate = nullptr;
+      }
+      updateScan();
+      return true;
+    }
+  }
+  if (!scanning) {
+    return true;
+  }
+  for (RadioScanObserver& entry : scanObservers_) {
+    if (entry.delegate == nullptr) {
+      entry.delegate = observer;
+      entry.scanning = true;
+      updateScan();
+      return true;
+    }
+  }
+  return false;
+}
+
+void BleCentral::setInteractiveScan(bool active) {
+  if (interactiveScan_ == active) {
+    return;
+  }
+  interactiveScan_ = active;
+  if (begun_ && !scanRunning_) {
+    const uint16_t window = active ? kInteractiveScanWindowUnits
+                                   : CONFIG_BLE_SCAN_WINDOW_UNITS;
+    backend_.setScanDuty(CONFIG_BLE_SCAN_INTERVAL_UNITS, window);
+  }
+}
+
+void BleCentral::shutdownIfIdle() {
+  if (activeCount() == 0 && radioLeaseCount_ == 0 && begun_) {
+    for (RadioScanObserver& entry : scanObservers_) {
+      entry = {};
+    }
     backend_.shutdown();
     begun_ = false;
     scanRunning_ = false;
@@ -238,12 +308,28 @@ void BleCentral::disconnect(LinkHandle link, bool reconnect,
   if (slot == nullptr) {
     return;
   }
+  const bool hasPhysicalProcedure =
+      slot->phase == LinkPhase::Connected ||
+      slot->phase == LinkPhase::Connecting;
   slot->reconnectRequested = reconnect;
   slot->protocolReady = false;
   slot->connectQueued = false;
   slot->securityPending = false;
-  slot->manualDisconnectPending = true;
+  slot->setupParametersRetryAtMs = 0;
   slot->scanRequested = false;
+  if (!hasPhysicalProcedure) {
+    slot->manualDisconnectPending = false;
+    if (reconnect) {
+      scheduleRetry(*slot, nowMs_, retryDelayMs);
+    } else {
+      slot->phase = LinkPhase::Idle;
+      clearClaim(link);
+    }
+    backend_.disconnect(link);
+    updateScan();
+    return;
+  }
+  slot->manualDisconnectPending = true;
   slot->phase = LinkPhase::Disconnecting;
   backend_.disconnect(link);
   if (reconnect) {
@@ -272,9 +358,8 @@ bool BleCentral::deleteBond(const Address& address) {
   const bool temporaryBegin = !begun_;
   begun_ = true;
   const bool deleted = backend_.deleteBond(address);
-  if (temporaryBegin && activeCount() == 0) {
-    backend_.shutdown();
-    begun_ = false;
+  if (temporaryBegin) {
+    shutdownIfIdle();
   }
   return deleted;
 }
@@ -303,6 +388,7 @@ void BleCentral::markProtocolFailed(LinkHandle link, bool reconnect) {
   logTiming(slot->policy.diagnosticTag, link, "protocol_failed",
             nowMs_ - slot->stageStartedMs,
             nowMs_ - slot->timingStartedMs, "failed");
+  backend_.invalidateAttributeCache(link);
   slot->protocolReady = false;
   slot->reconnectRequested = reconnect;
   slot->manualDisconnectPending = !reconnect;
@@ -395,6 +481,9 @@ void BleCentral::updateScan() {
   for (const Slot& slot : slots_) {
     wanted = wanted || (slot.delegate != nullptr && slot.scanRequested);
   }
+  for (const RadioScanObserver& observer : scanObservers_) {
+    wanted = wanted || (observer.delegate != nullptr && observer.scanning);
+  }
   if (!wanted) {
     if (scanRunning_) {
       backend_.stopScan();
@@ -435,6 +524,9 @@ void BleCentral::updateScan() {
       wakePending = true;
     }
   }
+  const uint16_t desiredWindow = (interactiveScan_ || wakePending)
+                                     ? kInteractiveScanWindowUnits
+                                     : CONFIG_BLE_SCAN_WINDOW_UNITS;
   if (scanRunning_ && deadlineReached(nowMs_, scanBurstEndsMs_)) {
     if (wakePending) {
       scanBurstEndsMs_ = nowMs_ + kScanBurstMs;
@@ -447,6 +539,7 @@ void BleCentral::updateScan() {
   }
   if (!scanRunning_ &&
       (scanResumeAtMs_ == 0 || deadlineReached(nowMs_, scanResumeAtMs_))) {
+    backend_.setScanDuty(CONFIG_BLE_SCAN_INTERVAL_UNITS, desiredWindow);
     scanRunning_ = backend_.startScan();
     if (scanRunning_) {
       scanBurstEndsMs_ = nowMs_ + kScanBurstMs;
@@ -464,11 +557,22 @@ void BleCentral::handleEvent(const Event& event, uint32_t nowMs) {
           slot.delegate != nullptr && slot.scanRequested &&
           isAddressAvailable(handleFor(i), event.advertisement.address);
     }
+    BleCentralDelegate* observers[kMaxRadioScanObservers] = {};
+    for (size_t i = 0; i < kMaxRadioScanObservers; ++i) {
+      if (scanObservers_[i].delegate != nullptr && scanObservers_[i].scanning) {
+        observers[i] = scanObservers_[i].delegate;
+      }
+    }
     for (size_t i = 0; i < CONFIG_MAX_ACTIVE_LINKS; ++i) {
       Slot& slot = slots_[i];
       if (recipients[i]) {
         slot.delegate->onBleAdvertisement(handleFor(i),
                                           event.advertisement);
+      }
+    }
+    for (BleCentralDelegate* observer : observers) {
+      if (observer != nullptr) {
+        observer->onBleAdvertisement(kInvalidLinkHandle, event.advertisement);
       }
     }
     return;
@@ -505,7 +609,9 @@ void BleCentral::handleEvent(const Event& event, uint32_t nowMs) {
       break;
     case EventType::ConnectFailed:
       slot->connectQueued = false;
+      slot->securityPending = false;
       slot->protocolReady = false;
+      slot->setupParametersRetryAtMs = 0;
       logTiming(slot->policy.diagnosticTag, event.link, "connect_failed",
                 nowMs - slot->connectStartedMs,
                 nowMs - slot->timingStartedMs, "failed");
@@ -587,7 +693,7 @@ void BleCentral::scheduleRetry(Slot& slot, uint32_t nowMs,
   slot.retryAtMs = nowMs + delay;
 }
 
-void BleCentral::runRetry(LinkHandle link, Slot& slot, uint32_t) {
+void BleCentral::runRetry(LinkHandle link, Slot& slot, uint32_t nowMs) {
   if (slot.targetKnown &&
       (slot.policy.alwaysDirect ||
        slot.connectFailures < slot.policy.directAttemptsBeforeScan)) {
@@ -595,6 +701,7 @@ void BleCentral::runRetry(LinkHandle link, Slot& slot, uint32_t) {
   } else {
     slot.scanRequested = true;
     slot.phase = LinkPhase::Scanning;
+    slot.stageStartedMs = nowMs;
   }
 }
 
@@ -640,6 +747,10 @@ bool BleCentral::startConnectNow(LinkHandle link, Slot& slot) {
   slot.stageStartedMs = nowMs_;
   logTiming(slot.policy.diagnosticTag, link, "connect_requested", 0,
             nowMs_ - slot.timingStartedMs, "ok");
+  if (slot.policy.setupParameters.configured()) {
+    backend_.setPreferredConnectionParameters(link,
+                                              slot.policy.setupParameters);
+  }
   if (!backend_.connect(link, slot.target, slot.policy.security)) {
     ++slot.connectFailures;
     scheduleRetry(slot, nowMs_);

@@ -16,12 +16,18 @@ class DeviceManager {
   // make later catalog items impossible to open.
   static constexpr size_t kMaxCompiledDrivers = 16;
   static constexpr size_t kMaxActiveInstances = CONFIG_MAX_ACTIVE_INSTANCES;
+  static constexpr size_t kMaxCommandsPerTick = 4;
+  static constexpr uint32_t kDefaultOwnerlessDropGraceMs = 7000;
 
   DeviceManager(IConfigBackend& backend, DeviceDriver* const* drivers,
                 size_t driverCount);
 
   bool begin();
   void loop();
+  void loop(uint32_t nowMs);
+  void setOwnerlessDropGraceMs(uint32_t graceMs) {
+    ownerlessDropGraceMs_ = graceMs;
+  }
 
   size_t count() const { return configuration_.registry().count(); }
   const DeviceRecord* at(size_t index) const {
@@ -76,7 +82,7 @@ class DeviceManager {
   bool enqueue(DeviceCommand command, uint32_t* assignedRequestId = nullptr);
   bool cancelCommand(uint32_t requestId, InstanceId instanceId);
   bool takeResult(uint32_t requestId, CommandResult& result);
-  bool popResult(CommandResult& result) { return results_.pop(result); }
+  bool popResult(CommandResult& result);
 
   DeviceRuntimeState runtimeState(InstanceId instanceId) const;
   bool lightControlState(InstanceId instanceId, LightControlState& state) const;
@@ -92,6 +98,7 @@ class DeviceManager {
   void removeActive(InstanceId instanceId);
   bool ensureBleSlotAvailable(const DeviceRecord& record,
                               const DeviceDriver& driver);
+  uint8_t evictionTierForInstance(InstanceId instanceId) const;
   bool evictOldestIdleInstance();
   bool evictOldestIdleBleGroup();
   BleSlotKey bleSlotKey(InstanceId instanceId) const;
@@ -110,8 +117,15 @@ class DeviceManager {
   DeviceConfiguration configuration_;
   DeviceCommandQueue commands_;
   DeviceResultQueue results_;
+  CommandResult lastUntrackedResult_ = {};
+  bool hasUntrackedResult_ = false;
   ActiveInstancePool activePool_;
   uint32_t nextRequestId_ = 1;
+#if defined(ARDUINO)
+  uint32_t ownerlessDropGraceMs_ = kDefaultOwnerlessDropGraceMs;
+#else
+  uint32_t ownerlessDropGraceMs_ = 0;
+#endif
   bool begun_ = false;
 };
 

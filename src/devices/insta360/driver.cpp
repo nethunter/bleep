@@ -11,6 +11,7 @@
 #include "devices/camera_peripheral/gatt.h"
 #include "devices/insta360/protocol.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/portmacro.h"
 #include "freertos/queue.h"
 
 namespace studio {
@@ -20,8 +21,10 @@ constexpr uint16_t kNoConnection = 0xffff;
 constexpr uint32_t kCommandTimeoutMs = 10000;
 constexpr uint32_t kWakeTimeoutMs = 60000;
 constexpr uint32_t kInitialSyncTimeoutMs = 15000;
-constexpr uint32_t kRemoteIdentitySliceMs = 12000;
-constexpr size_t kMaxCameraWriteLength = 20;
+constexpr uint32_t kSyncFallbackWindowMs = 1500;
+constexpr uint32_t kRemoteIdentitySliceMs = 4000;
+constexpr size_t kMaxCameraWriteLength = 64;
+constexpr size_t kMaxOwnedHandles = 8;
 constexpr uint8_t kInitialDiagnosticWriteLimit = 16;
 
 bool deadlineReached(uint32_t now, uint32_t deadline) {
@@ -81,12 +84,14 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
   };
 
   bool begin() {
+    if (initialized_) {
+      shutdown_ = false;
+      return true;
+    }
     queue_ = xQueueCreate(24, sizeof(Event));
     if (queue_ == nullptr) return false;
-    ble::ConnectPolicy policy;
-    policy.diagnosticTag = "insta360_remote";
-    radio_ = ble::bleCentral().acquire(*this, policy);
-    if (radio_ == ble::kInvalidLinkHandle) return fail();
+    radioRetained_ = ble::bleCentral().retainRadio();
+    if (!radioRetained_) return fail();
     server_ = NimBLEDevice::createServer();
     if (server_ == nullptr || !ble::registerPeripheralListener(server_, this)) {
       return fail();
@@ -99,11 +104,25 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
     write_->setCallbacks(this);
     notify_->setCallbacks(this);
     initialized_ = true;
+    shutdown_ = false;
     return true;
   }
 
-  bool startCameraScan() {
-    return initialized_ && ble::bleCentral().requestScan(radio_, true);
+  bool isInitialized() const { return initialized_; }
+
+  void cancelShutdown() {
+    if (initialized_) {
+      shutdown_ = false;
+    }
+  }
+
+  void setCameraScan(bool active) {
+    if (!initialized_) return;
+    if (shutdown_) active = false;
+    if (cameraScanActive_ == active) return;
+    if (ble::bleCentral().setRadioScanObserver(this, active)) {
+      cameraScanActive_ = active;
+    }
   }
 
   bool advertiseNormal(bool gpsNeeded, bool miniNeeded) {
@@ -126,8 +145,10 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
     if (advertisingMode_ != AdvertisingMode::Normal ||
         advertisedProtocol_ != desired) {
       ble::releasePeripheralAdvertising(this, millis());
+      portENTER_CRITICAL(&stateMux_);
       advertisingMode_ = AdvertisingMode::Normal;
       advertisedProtocol_ = desired;
+      portEXIT_CRITICAL(&stateMux_);
       identitySliceDeadlineMs_ = now + kRemoteIdentitySliceMs;
     }
     return advertiseRemoteIdentity(desired);
@@ -143,8 +164,10 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
     wakeTimedOut_ = false;
     if (advertisingMode_ != AdvertisingMode::Wake) {
       ble::releasePeripheralAdvertising(this, millis());
+      portENTER_CRITICAL(&stateMux_);
       advertisingMode_ = AdvertisingMode::Wake;
       advertisedProtocol_ = insta360::RemoteProtocol::Gps;
+      portEXIT_CRITICAL(&stateMux_);
       identitySliceDeadlineMs_ = 0;
     }
     return maintainWake();
@@ -173,7 +196,9 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
 
   void stopAdvertising() {
     ble::releasePeripheralAdvertising(this, millis());
+    portENTER_CRITICAL(&stateMux_);
     advertisingMode_ = AdvertisingMode::None;
+    portEXIT_CRITICAL(&stateMux_);
     wakeDeadlineMs_ = 0;
     identitySliceDeadlineMs_ = 0;
   }
@@ -188,6 +213,15 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
            server_->disconnect(handle);
   }
 
+  void disconnectOwnedHandle(uint16_t handle) {
+    if (handle == kNoConnection) return;
+    removeOwnedHandle(handle);
+    if (server_ != nullptr && isPeerConnected(handle)) {
+      recordDisconnectingHandle(handle);
+      server_->disconnect(handle);
+    }
+  }
+
   bool pop(Event& event) {
     return queue_ != nullptr && xQueueReceive(queue_, &event, 0) == pdTRUE;
   }
@@ -195,17 +229,32 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
   void shutdown() {
     if (shutdown_) return;
     shutdown_ = true;
+    setCameraScan(false);
     stopAdvertising();
+    uint16_t handles[kMaxOwnedHandles];
+    portENTER_CRITICAL(&stateMux_);
+    for (size_t i = 0; i < kMaxOwnedHandles; ++i) {
+      handles[i] = ownedHandles_[i];
+      ownedHandles_[i] = kNoConnection;
+    }
+    portEXIT_CRITICAL(&stateMux_);
     if (server_ != nullptr) {
-      for (uint16_t handle : server_->getPeerDevices()) {
-        server_->disconnect(handle);
+      for (uint16_t handle : handles) {
+        if (handle != kNoConnection && isPeerConnected(handle)) {
+          recordDisconnectingHandle(handle);
+          server_->disconnect(handle);
+        }
       }
     }
   }
 
   bool finishShutdown() {
-    if (!shutdown_ || (server_ != nullptr && server_->getConnectedCount())) {
+    if (!shutdown_ || hasPendingOwnedDisconnects()) {
       return false;
+    }
+    if (cameraScanActive_) {
+      ble::bleCentral().setRadioScanObserver(this, false);
+      cameraScanActive_ = false;
     }
     if (write_ != nullptr) write_->setCallbacks(nullptr);
     if (notify_ != nullptr) notify_->setCallbacks(nullptr);
@@ -213,8 +262,10 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
     server_ = nullptr;
     write_ = nullptr;
     notify_ = nullptr;
-    ble::bleCentral().release(radio_);
-    radio_ = ble::kInvalidLinkHandle;
+    if (radioRetained_) {
+      ble::bleCentral().releaseRadio();
+      radioRetained_ = false;
+    }
     if (queue_ != nullptr) vQueueDelete(queue_);
     queue_ = nullptr;
     initialized_ = false;
@@ -222,9 +273,8 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
     return true;
   }
 
-  void onBleAdvertisement(ble::LinkHandle link,
+  void onBleAdvertisement(ble::LinkHandle,
                           const ble::Advertisement& advertisement) override {
-    if (link != radio_) return;
     char name[kBleNameCapacity] = "";
     if (!ble::advertisementName(advertisement, name, sizeof(name)) ||
         !insta360::matchesCameraName(name)) {
@@ -237,21 +287,33 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
   void rememberCandidate(const char* address, uint8_t type,
                          const char* name) {
     if (address == nullptr || address[0] == '\0') return;
+    portENTER_CRITICAL(&stateMux_);
     Candidate* candidate = nullptr;
+    Candidate* oldest = nullptr;
     for (Candidate& item : candidates_) {
-      if (std::strcmp(item.address, address) == 0 ||
-          item.address[0] == '\0') {
+      if (std::strcmp(item.address, address) == 0) {
         candidate = &item;
         break;
       }
+      if (item.address[0] == '\0') {
+        if (candidate == nullptr) candidate = &item;
+      } else if (oldest == nullptr || item.lastSeenSeq < oldest->lastSeenSeq) {
+        oldest = &item;
+      }
     }
-    if (candidate == nullptr) return;
-    std::strncpy(candidate->address, address,
-                 sizeof(candidate->address) - 1);
-    candidate->type = type;
-    if (name != nullptr) {
-      std::strncpy(candidate->name, name, sizeof(candidate->name) - 1);
+    if (candidate == nullptr) candidate = oldest;
+    if (candidate != nullptr) {
+      std::memset(candidate->address, 0, sizeof(candidate->address));
+      std::strncpy(candidate->address, address,
+                   sizeof(candidate->address) - 1);
+      candidate->type = type;
+      candidate->lastSeenSeq = ++candidateSeq_;
+      if (name != nullptr) {
+        std::memset(candidate->name, 0, sizeof(candidate->name));
+        std::strncpy(candidate->name, name, sizeof(candidate->name) - 1);
+      }
     }
+    portEXIT_CRITICAL(&stateMux_);
   }
 
   void onBleEvent(ble::LinkHandle, const ble::Event&) override {}
@@ -260,21 +322,31 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
     // ORBIT is serial-addressed and only active for one explicit wake request.
     // Claim its returning central even if the X5 presents a new unresolved
     // address; otherwise the generic Phone Camera fallback can own the link.
-    if (advertisingMode_ == AdvertisingMode::Wake) return true;
-    for (const Candidate& candidate : candidates_) {
-      if (candidate.address[0] != '\0' &&
-          std::strcmp(candidate.address, address) == 0) {
-        return true;
+    if (address == nullptr) return false;
+    bool accepted = false;
+    portENTER_CRITICAL(&stateMux_);
+    if (advertisingMode_ == AdvertisingMode::Wake) {
+      accepted = true;
+    } else {
+      for (const Candidate& candidate : candidates_) {
+        if (candidate.address[0] != '\0' &&
+            std::strcmp(candidate.address, address) == 0) {
+          accepted = true;
+          break;
+        }
       }
     }
-    return false;
+    portEXIT_CRITICAL(&stateMux_);
+    return accepted;
   }
 
   void onPeripheralConnected(NimBLEConnInfo& info) override {
+    addOwnedHandle(info.getConnHandle());
     pushConnection(EventType::Connected, info);
   }
 
   void onPeripheralDisconnected(NimBLEConnInfo& info) override {
+    removeOwnedHandle(info.getConnHandle());
     pushConnection(EventType::Disconnected, info);
   }
 
@@ -285,8 +357,82 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
   struct Candidate {
     char address[kBleAddressCapacity] = "";
     uint8_t type = 0;
+    uint32_t lastSeenSeq = 0;
     char name[kBleNameCapacity] = "";
   };
+
+  void addOwnedHandle(uint16_t handle) {
+    if (handle == kNoConnection) return;
+    portENTER_CRITICAL(&stateMux_);
+    for (uint16_t existing : ownedHandles_) {
+      if (existing == handle) {
+        portEXIT_CRITICAL(&stateMux_);
+        return;
+      }
+    }
+    for (uint16_t& slot : ownedHandles_) {
+      if (slot == kNoConnection) {
+        slot = handle;
+        break;
+      }
+    }
+    portEXIT_CRITICAL(&stateMux_);
+  }
+
+  void removeOwnedHandle(uint16_t handle) {
+    if (handle == kNoConnection) return;
+    portENTER_CRITICAL(&stateMux_);
+    for (uint16_t& slot : ownedHandles_) {
+      if (slot == handle) slot = kNoConnection;
+    }
+    portEXIT_CRITICAL(&stateMux_);
+  }
+
+  void recordDisconnectingHandle(uint16_t handle) {
+    for (uint16_t existing : disconnectingHandles_) {
+      if (existing == handle) return;
+    }
+    for (uint16_t& slot : disconnectingHandles_) {
+      if (slot == kNoConnection) {
+        slot = handle;
+        return;
+      }
+    }
+  }
+
+  bool isPeerConnected(uint16_t handle) const {
+    if (server_ == nullptr || handle == kNoConnection) return false;
+    const std::vector<uint16_t> peers = server_->getPeerDevices();
+    for (uint16_t peer : peers) {
+      if (peer == handle) return true;
+    }
+    return false;
+  }
+
+  bool hasPendingOwnedDisconnects() {
+    if (server_ == nullptr) {
+      for (uint16_t& slot : disconnectingHandles_) slot = kNoConnection;
+      return false;
+    }
+    const std::vector<uint16_t> peers = server_->getPeerDevices();
+    bool pending = false;
+    for (uint16_t& slot : disconnectingHandles_) {
+      if (slot == kNoConnection) continue;
+      bool stillConnected = false;
+      for (uint16_t peer : peers) {
+        if (peer == slot) {
+          stillConnected = true;
+          break;
+        }
+      }
+      if (!stillConnected) {
+        slot = kNoConnection;
+      } else {
+        pending = true;
+      }
+    }
+    return pending;
+  }
 
   bool advertiseRemoteIdentity(insta360::RemoteProtocol protocol) {
     ble::PeripheralAdvertisement advertisement;
@@ -322,6 +468,7 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
 
   bool fail() {
     shutdown_ = true;
+    for (uint16_t& slot : disconnectingHandles_) slot = kNoConnection;
     finishShutdown();
     return false;
   }
@@ -331,7 +478,6 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
     Event event;
     event.type = type;
     event.handle = info.getConnHandle();
-    event.protocol = advertisedProtocol_;
     NimBLEAddress address = info.getIdAddress();
     if (type == EventType::Connected) {
       const NimBLEAddress currentAddress = info.getAddress();
@@ -342,12 +488,15 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
     event.addressType = address.getType();
     std::strncpy(event.address, address.toString().c_str(),
                  sizeof(event.address) - 1);
+    portENTER_CRITICAL(&stateMux_);
+    event.protocol = advertisedProtocol_;
     for (const Candidate& candidate : candidates_) {
       if (std::strcmp(candidate.address, event.address) == 0) {
         std::strncpy(event.name, candidate.name, sizeof(event.name) - 1);
         break;
       }
     }
+    portEXIT_CRITICAL(&stateMux_);
     xQueueSend(queue_, &event, 0);
   }
 
@@ -378,12 +527,19 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
     xQueueSend(queue_, &event, 0);
   }
 
+  mutable portMUX_TYPE stateMux_ = portMUX_INITIALIZER_UNLOCKED;
+  uint16_t ownedHandles_[kMaxOwnedHandles] = {
+      kNoConnection, kNoConnection, kNoConnection, kNoConnection,
+      kNoConnection, kNoConnection, kNoConnection, kNoConnection};
+  uint16_t disconnectingHandles_[kMaxOwnedHandles] = {
+      kNoConnection, kNoConnection, kNoConnection, kNoConnection,
+      kNoConnection, kNoConnection, kNoConnection, kNoConnection};
   QueueHandle_t queue_ = nullptr;
   NimBLEServer* server_ = nullptr;
   NimBLECharacteristic* write_ = nullptr;
   NimBLECharacteristic* notify_ = nullptr;
-  ble::LinkHandle radio_ = ble::kInvalidLinkHandle;
   Candidate candidates_[8] = {};
+  uint32_t candidateSeq_ = 0;
   uint8_t wakeAdvertisementData_[insta360::kWakeAdvertisementDataLength] = {};
   uint8_t wakeScanResponseData_[insta360::kWakeScanResponseDataLength] = {};
   uint32_t wakeDeadlineMs_ = 0;
@@ -391,6 +547,8 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
   AdvertisingMode advertisingMode_ = AdvertisingMode::None;
   insta360::RemoteProtocol advertisedProtocol_ =
       insta360::RemoteProtocol::Gps;
+  bool radioRetained_ = false;
+  bool cameraScanActive_ = false;
   bool initialized_ = false;
   bool shutdown_ = false;
   bool wakeTimedOut_ = false;
@@ -459,11 +617,29 @@ bool Insta360Driver::activate(const DeviceRecord& record) {
       runtime_ = nullptr;
       return false;
     }
+  } else {
+    runtime_->cancelShutdown();
+    if (!runtime_->isInitialized() && !runtime_->begin()) {
+      delete runtime_;
+      runtime_ = nullptr;
+      return false;
+    }
   }
   for (Session*& session : sessions_) {
     if (session != nullptr) continue;
     session = new (std::nothrow) Session;
-    if (session == nullptr) return false;
+    if (session == nullptr) {
+      bool any = false;
+      for (Session* item : sessions_) any |= item != nullptr;
+      if (!any) {
+        runtime_->shutdown();
+        if (runtime_->finishShutdown()) {
+          delete runtime_;
+          runtime_ = nullptr;
+        }
+      }
+      return false;
+    }
     session->instanceId = record.instanceId;
     session->paired = record.paired && record.bleAddress[0] != '\0';
     session->addressType = record.bleAddressType;
@@ -484,10 +660,23 @@ bool Insta360Driver::activate(const DeviceRecord& record) {
                                   session->state.deviceName);
     }
     updateAdvertising();
-    runtime_->startCameraScan();
+    updateCameraScan();
     return true;
   }
   return false;
+}
+
+bool Insta360Driver::resume(const DeviceRecord& record) {
+  Session* session = sessionFor(record.instanceId);
+  if (session == nullptr) return false;
+  if (session->state.power == insta360::State::Power::Off &&
+      session->connHandle == kNoConnection &&
+      !session->state.powerCommandPending) {
+    session->state.powerCommandPending = true;
+    session->state.powerCommandFailed = false;
+    session->powerOnRequested = true;
+  }
+  return true;
 }
 
 bool Insta360Driver::retainWhileDisconnected(InstanceId id) const {
@@ -500,6 +689,9 @@ void Insta360Driver::deactivate(InstanceId id) {
   if (session == nullptr) return;
   for (Session*& item : sessions_) {
     if (item == session) {
+      if (runtime_ != nullptr && item->connHandle != kNoConnection) {
+        runtime_->disconnectOwnedHandle(item->connHandle);
+      }
       delete item;
       item = nullptr;
       break;
@@ -507,7 +699,16 @@ void Insta360Driver::deactivate(InstanceId id) {
   }
   bool any = false;
   for (Session* item : sessions_) any |= item != nullptr;
-  if (!any && runtime_ != nullptr) runtime_->shutdown();
+  if (any) {
+    updateAdvertising();
+    updateCameraScan();
+  } else if (runtime_ != nullptr) {
+    runtime_->shutdown();
+    if (runtime_->finishShutdown()) {
+      delete runtime_;
+      runtime_ = nullptr;
+    }
+  }
 }
 
 void Insta360Driver::loop() {
@@ -555,6 +756,7 @@ void Insta360Driver::loop() {
       }
       if (!session->syncConfirmed) {
         session->syncConfirmed = true;
+        session->syncFallbackApplied = false;
         session->syncDeadlineMs = 0;
         diagnosticOutput().printf(
             "insta360_sync event=state handle=%u mode=%s phase=%s elapsed_ms=%lu\n",
@@ -621,7 +823,11 @@ void Insta360Driver::loop() {
     if (event.type == Runtime::EventType::Subscription) {
       Session* session = sessionForHandle(event.handle);
       if (session == nullptr) continue;
-      session->subscriptionEnabled = (event.subscriptionValue & 0x0001) != 0;
+      const bool enabled = (event.subscriptionValue & 0x0001) != 0;
+      if (enabled && !session->subscriptionEnabled) {
+        session->subscribedAtMs = millis();
+      }
+      session->subscriptionEnabled = enabled;
       diagnosticOutput().printf(
           "insta360_sync event=ce82_subscription handle=%u value=%u elapsed_ms=%lu\n",
           event.handle, event.subscriptionValue,
@@ -657,14 +863,18 @@ void Insta360Driver::loop() {
           insta360::isGoUltra(session->state.deviceName);
       session->state.link = insta360::State::Link::Connected;
       session->state.power = insta360::State::Power::On;
-      insta360::assumeVideoIdle(session->state);
+      session->state.recording = insta360::State::Recording::Unknown;
+      session->state.recordingConfirmed = false;
+      session->state.photo = insta360::State::Photo::Unknown;
       session->state.powerCommandPending = false;
       session->state.powerCommandFailed = false;
       session->connectedAtMs = millis();
+      session->subscribedAtMs = 0;
       session->syncDeadlineMs = session->connectedAtMs + kInitialSyncTimeoutMs;
       session->diagnosticWritesRemaining = kInitialDiagnosticWriteLimit;
       session->diagnosticWritesSeen = 0;
       session->syncConfirmed = false;
+      session->syncFallbackApplied = false;
       session->subscriptionEnabled = false;
       diagnosticOutput().printf(
           "insta360_sync event=connected handle=%u protocol=%s timeout_ms=%lu\n",
@@ -679,9 +889,11 @@ void Insta360Driver::loop() {
       session->state.recordingConfirmed = false;
       session->state.triggerPending = false;
       session->triggerTarget = Session::TriggerTarget::None;
+      session->subscribedAtMs = 0;
       session->syncDeadlineMs = 0;
       session->diagnosticWritesRemaining = 0;
       session->syncConfirmed = false;
+      session->syncFallbackApplied = false;
       session->subscriptionEnabled = false;
       if (session->state.power == insta360::State::Power::PoweringOff) {
         session->state.power = insta360::State::Power::Off;
@@ -695,6 +907,16 @@ void Insta360Driver::loop() {
   const uint32_t now = millis();
   for (Session* session : sessions_) {
     if (session == nullptr) continue;
+    if (session->connHandle != kNoConnection && session->subscriptionEnabled &&
+        !session->syncConfirmed && !session->syncFallbackApplied &&
+        deadlineReached(now,
+                        session->subscribedAtMs + kSyncFallbackWindowMs)) {
+      if (session->state.recording == insta360::State::Recording::Unknown &&
+          session->state.photo == insta360::State::Photo::Unknown) {
+        insta360::assumeVideoIdle(session->state);
+      }
+      session->syncFallbackApplied = true;
+    }
     if (!session->syncConfirmed &&
         deadlineReached(now, session->syncDeadlineMs)) {
       diagnosticOutput().printf(
@@ -772,12 +994,26 @@ void Insta360Driver::loop() {
   runtime_->maintainWake();
   runtime_->consumeWakeTimeout();
   updateAdvertising();
+  updateCameraScan();
   bool any = false;
   for (Session* session : sessions_) any |= session != nullptr;
   if (!any && runtime_->finishShutdown()) {
     delete runtime_;
     runtime_ = nullptr;
   }
+}
+
+void Insta360Driver::updateCameraScan() {
+  if (runtime_ == nullptr) return;
+  bool needsScan = false;
+  for (Session* session : sessions_) {
+    if (session != nullptr && session->connHandle == kNoConnection &&
+        session->state.power != insta360::State::Power::Off) {
+      needsScan = true;
+      break;
+    }
+  }
+  runtime_->setCameraScan(needsScan);
 }
 
 void Insta360Driver::updateAdvertising() {
@@ -815,8 +1051,9 @@ CommandStatus Insta360Driver::dispatch(const DeviceCommand& command) {
 
   if (command.type == CommandType::RecordStart ||
       command.type == CommandType::RecordStop) {
-    if (session->connHandle == kNoConnection || session->state.triggerPending ||
-        session->state.powerCommandPending) {
+    if (session->connHandle == kNoConnection || !session->subscriptionEnabled ||
+        (!session->syncConfirmed && !session->syncFallbackApplied) ||
+        session->state.triggerPending || session->state.powerCommandPending) {
       return CommandStatus::Unavailable;
     }
     Session::TriggerTarget target = Session::TriggerTarget::None;
@@ -848,11 +1085,10 @@ CommandStatus Insta360Driver::dispatch(const DeviceCommand& command) {
   if (command.type == CommandType::CameraPowerOff) {
     const bool photoBusy = session->state.photo != insta360::State::Photo::Unknown &&
                            session->state.photo != insta360::State::Photo::Idle;
-    if (session->connHandle == kNoConnection ||
+    if (session->connHandle == kNoConnection || !session->subscriptionEnabled ||
         session->state.powerCommandPending || session->state.triggerPending ||
-        photoBusy ||
-        (session->state.recordingConfirmed &&
-         session->state.recording == insta360::State::Recording::Recording)) {
+        photoBusy || !session->state.recordingConfirmed ||
+        session->state.recording != insta360::State::Recording::Stopped) {
       return CommandStatus::Unavailable;
     }
     session->state.powerCommandPending = true;
@@ -892,7 +1128,9 @@ DeviceRuntimeState Insta360Driver::runtimeState(InstanceId id) const {
   } else {
     runtime.link = LinkState::Disconnected;
   }
-  runtime.protocolReady = session->connHandle != kNoConnection;
+  runtime.protocolReady =
+      session->connHandle != kNoConnection && session->subscriptionEnabled &&
+      (session->syncConfirmed || session->syncFallbackApplied);
   runtime.commandPending = session->state.triggerPending ||
                            session->state.powerCommandPending;
   runtime.commandFailed = session->state.lastTriggerFailed ||

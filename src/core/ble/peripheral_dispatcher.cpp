@@ -6,14 +6,18 @@
 
 #include "core/ble/ble_runtime.h"
 #include "driver_config.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/portmacro.h"
 
 namespace studio::ble {
 namespace {
-PeripheralListener* gListeners[3] = {};
+constexpr size_t kMaxPeripheralListeners = 3;
+portMUX_TYPE gPeripheralMux = portMUX_INITIALIZER_UNLOCKED;
+PeripheralListener* gListeners[kMaxPeripheralListeners] = {};
 struct Owner { uint16_t handle = 0xffff; PeripheralListener* listener = nullptr; };
 Owner gOwners[CONFIG_BT_NIMBLE_MAX_CONNECTIONS] = {};
-constexpr uint32_t kAdvertisingSliceMs = 12000;
-constexpr uint32_t kDirectedAdvertisingMs = 3000;
+constexpr uint32_t kAdvertisingSliceMs = 4000;
+constexpr uint32_t kDirectedAdvertisingMs = 1500;
 struct Advertiser {
   const void* owner = nullptr;
   PeripheralAdvertisement advertisement;
@@ -52,7 +56,8 @@ int8_t nextWantedAdvertiser(int8_t after) {
 }
 
 bool activateAdvertiser(int8_t index, uint32_t nowMs,
-                        bool allowDirected = true) {
+                        bool allowDirected = true,
+                        bool resetSliceTimer = true) {
   if (index < 0 || index >= CONFIG_MAX_ACTIVE_INSTANCES) return false;
   Advertiser& slot = gAdvertisers[index];
   const bool hasGattIdentity = slot.advertisement.name != nullptr &&
@@ -132,7 +137,9 @@ bool activateAdvertiser(int8_t index, uint32_t nowMs,
     return false;
   }
   gActiveAdvertiser = index;
-  gAdvertisingStartedMs = nowMs;
+  if (resetSliceTimer) {
+    gAdvertisingStartedMs = nowMs;
+  }
   slot.directedActive = directedPeerPointer != nullptr;
   slot.lastFailureLogMs = 0;
   diagnosticOutput().printf(
@@ -145,43 +152,88 @@ bool activateAdvertiser(int8_t index, uint32_t nowMs,
 }
 
 PeripheralListener* choose(NimBLEConnInfo& info) {
+  PeripheralListener* snapshot[kMaxPeripheralListeners] = {};
+  portENTER_CRITICAL(&gPeripheralMux);
+  for (size_t i = 0; i < kMaxPeripheralListeners; ++i) {
+    snapshot[i] = gListeners[i];
+  }
+  portEXIT_CRITICAL(&gPeripheralMux);
+
   const std::string address = info.getAddress().toString();
   const std::string identityAddress = info.getIdAddress().toString();
-  for (PeripheralListener* listener : gListeners)
+  for (PeripheralListener* listener : snapshot)
     if (listener != nullptr &&
         (listener->acceptsPeripheralPeer(address.c_str()) ||
          (identityAddress != address &&
           listener->acceptsPeripheralPeer(identityAddress.c_str())))) {
       return listener;
     }
-  for (PeripheralListener* listener : gListeners)
+  for (PeripheralListener* listener : snapshot)
     if (listener != nullptr && listener->defaultPeripheralPeer()) return listener;
   return nullptr;
 }
 
 PeripheralListener* owner(uint16_t handle) {
-  for (const Owner& item : gOwners) if (item.handle == handle) return item.listener;
-  return nullptr;
+  PeripheralListener* found = nullptr;
+  portENTER_CRITICAL(&gPeripheralMux);
+  for (const Owner& item : gOwners) {
+    if (item.handle == handle) {
+      found = item.listener;
+      break;
+    }
+  }
+  portEXIT_CRITICAL(&gPeripheralMux);
+  return found;
 }
 
-void saveOwner(uint16_t handle, PeripheralListener* listener) {
-  for (Owner& item : gOwners) if (item.handle == handle || item.listener == nullptr) { item.handle = handle; item.listener = listener; return; }
+bool saveOwnerIfRegistered(uint16_t handle, PeripheralListener* listener) {
+  bool registered = false;
+  portENTER_CRITICAL(&gPeripheralMux);
+  for (PeripheralListener* slot : gListeners) {
+    if (slot == listener) {
+      registered = true;
+      break;
+    }
+  }
+  if (registered) {
+    for (Owner& item : gOwners) {
+      if (item.handle == handle || item.listener == nullptr) {
+        item.handle = handle;
+        item.listener = listener;
+        break;
+      }
+    }
+  }
+  portEXIT_CRITICAL(&gPeripheralMux);
+  return registered;
 }
 
-void clearOwner(uint16_t handle) {
-  for (Owner& item : gOwners) if (item.handle == handle) item = {};
+PeripheralListener* takeOwner(uint16_t handle) {
+  PeripheralListener* found = nullptr;
+  portENTER_CRITICAL(&gPeripheralMux);
+  for (Owner& item : gOwners) {
+    if (item.handle == handle) {
+      found = item.listener;
+      item = {};
+      break;
+    }
+  }
+  portEXIT_CRITICAL(&gPeripheralMux);
+  return found;
 }
 
 class Callbacks : public NimBLEServerCallbacks {
  public:
   void onConnect(NimBLEServer*, NimBLEConnInfo& info) override {
     PeripheralListener* listener = choose(info);
-    if (listener != nullptr) { saveOwner(info.getConnHandle(), listener); listener->onPeripheralConnected(info); }
+    if (listener != nullptr &&
+        saveOwnerIfRegistered(info.getConnHandle(), listener)) {
+      listener->onPeripheralConnected(info);
+    }
   }
   void onDisconnect(NimBLEServer*, NimBLEConnInfo& info, int) override {
-    PeripheralListener* listener = owner(info.getConnHandle());
+    PeripheralListener* listener = takeOwner(info.getConnHandle());
     if (listener != nullptr) listener->onPeripheralDisconnected(info);
-    clearOwner(info.getConnHandle());
   }
   void onAuthenticationComplete(NimBLEConnInfo& info) override {
     PeripheralListener* listener = owner(info.getConnHandle());
@@ -192,16 +244,40 @@ class Callbacks : public NimBLEServerCallbacks {
 
 bool registerPeripheralListener(NimBLEServer* server, PeripheralListener* listener) {
   if (server == nullptr || listener == nullptr) return false;
+  bool added = false;
+  bool existing = false;
+  portENTER_CRITICAL(&gPeripheralMux);
   for (PeripheralListener*& slot : gListeners) {
-    if (slot == listener) return true;
-    if (slot == nullptr) { slot = listener; server->setCallbacks(&gCallbacks, false); return true; }
+    if (slot == listener) {
+      existing = true;
+      break;
+    }
   }
-  return false;
+  if (!existing) {
+    for (PeripheralListener*& slot : gListeners) {
+      if (slot == nullptr) {
+        slot = listener;
+        added = true;
+        break;
+      }
+    }
+  }
+  portEXIT_CRITICAL(&gPeripheralMux);
+  if (added) {
+    server->setCallbacks(&gCallbacks, false);
+  }
+  return existing || added;
 }
 
 void unregisterPeripheralListener(PeripheralListener* listener) {
-  for (PeripheralListener*& slot : gListeners) if (slot == listener) slot = nullptr;
-  for (Owner& item : gOwners) if (item.listener == listener) item = {};
+  portENTER_CRITICAL(&gPeripheralMux);
+  for (PeripheralListener*& slot : gListeners) {
+    if (slot == listener) slot = nullptr;
+  }
+  for (Owner& item : gOwners) {
+    if (item.listener == listener) item = {};
+  }
+  portEXIT_CRITICAL(&gPeripheralMux);
 }
 
 bool preparePeripheralGattMutation(NimBLEServer* server) {
@@ -253,7 +329,7 @@ bool requestPeripheralAdvertising(
       gAdvertisers[index].directedActive &&
       static_cast<int32_t>(nowMs - gAdvertisingStartedMs) >=
           static_cast<int32_t>(kDirectedAdvertisingMs)) {
-    return activateAdvertiser(index, nowMs, false);
+    return activateAdvertiser(index, nowMs, false, false);
   }
   if (gActiveAdvertiser == index &&
       static_cast<int32_t>(nowMs - gAdvertisingStartedMs) >=
@@ -280,5 +356,18 @@ void releasePeripheralAdvertising(const void* owner, uint32_t nowMs) {
     if (next >= 0) activateAdvertiser(next, nowMs);
   }
   gAdvertisers[index] = {};
+}
+
+void resetPeripheralDispatcher() {
+  portENTER_CRITICAL(&gPeripheralMux);
+  for (Owner& item : gOwners) {
+    item = {};
+  }
+  portEXIT_CRITICAL(&gPeripheralMux);
+  for (Advertiser& item : gAdvertisers) {
+    item = {};
+  }
+  gActiveAdvertiser = -1;
+  gAdvertisingStartedMs = 0;
 }
 }  // namespace studio::ble

@@ -12,8 +12,12 @@ class FakeBleBackend : public IBleCentralBackend {
   bool startScan() override;
   void stopScan() override;
   bool scanRunning() const override { return scanning_; }
+  bool setScanDuty(uint16_t intervalUnits, uint16_t windowUnits) override;
   bool createLink(LinkHandle link, uint16_t connectTimeoutMs) override;
   void destroyLink(LinkHandle link) override;
+  bool setPreferredConnectionParameters(
+      LinkHandle link, const ConnectionParameters& parameters) override;
+  void invalidateAttributeCache(LinkHandle link) override;
   bool connect(LinkHandle link, const Address& address,
                SecurityPolicy security) override;
   void disconnect(LinkHandle link) override;
@@ -38,7 +42,12 @@ class FakeBleBackend : public IBleCentralBackend {
   uint32_t disconnectCalls(LinkHandle link) const;
   uint32_t secureCalls(LinkHandle link) const;
   uint32_t parameterUpdateCalls(LinkHandle link) const;
+  uint32_t preferredParameterCalls(LinkHandle link) const;
+  uint32_t cacheInvalidateCalls(LinkHandle link) const;
   const ConnectionParameters& lastParameters(LinkHandle link) const;
+  const ConnectionParameters& lastPreferredParameters(LinkHandle link) const;
+  uint16_t lastScanInterval() const { return lastScanInterval_; }
+  uint16_t lastScanWindow() const { return lastScanWindow_; }
   uint32_t bondDeleteCalls() const { return bondDeleteCalls_; }
 
  private:
@@ -49,9 +58,12 @@ class FakeBleBackend : public IBleCentralBackend {
     uint32_t disconnectCalls = 0;
     uint32_t secureCalls = 0;
     uint32_t parameterUpdateCalls = 0;
+    uint32_t preferredParameterCalls = 0;
+    uint32_t cacheInvalidateCalls = 0;
     Address lastAddress;
     SecurityPolicy security = SecurityPolicy::None;
     ConnectionParameters lastParameters;
+    ConnectionParameters lastPreferredParameters;
   };
 
   struct QueuedEvent {
@@ -70,6 +82,8 @@ class FakeBleBackend : public IBleCentralBackend {
   uint32_t shutdownCalls_ = 0;
   uint32_t scanStarts_ = 0;
   uint32_t scanStops_ = 0;
+  uint16_t lastScanInterval_ = CONFIG_BLE_SCAN_INTERVAL_UNITS;
+  uint16_t lastScanWindow_ = CONFIG_BLE_SCAN_WINDOW_UNITS;
   uint32_t bondDeleteCalls_ = 0;
   bool parameterUpdateResult_ = true;
   bool initialized_ = false;

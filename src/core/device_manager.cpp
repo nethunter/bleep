@@ -2,6 +2,13 @@
 
 #include <cstring>
 
+#if defined(ARDUINO)
+#include <Arduino.h>
+#if CONFIG_BLE_RUNTIME_ENABLED
+#include "core/ble/ble_runtime.h"
+#endif
+#endif
+
 namespace studio {
 
 DeviceManager::DeviceManager(IConfigBackend& backend,
@@ -108,6 +115,14 @@ void DeviceManager::applySkipPeers(DeviceDriver& driver, const DeviceRecord& rec
 }
 
 void DeviceManager::loop() {
+#if defined(ARDUINO)
+  loop(millis());
+#else
+  loop(0);
+#endif
+}
+
+void DeviceManager::loop(uint32_t nowMs) {
   if (!begun_) {
     return;
   }
@@ -118,6 +133,9 @@ void DeviceManager::loop() {
     }
   }
 
+#if defined(ARDUINO) && CONFIG_BLE_RUNTIME_ENABLED
+  bool interactiveBleWait = false;
+#endif
   for (size_t i = 0; i < kMaxActiveInstances; ++i) {
     ActiveSlot& slot = activePool_.slots()[i];
     DeviceRecord* activeRecord = mutableRecord(slot.instanceId);
@@ -134,6 +152,14 @@ void DeviceManager::loop() {
     if (runtime.protocolReady) {
       slot.retained = true;
     }
+#if defined(ARDUINO) && CONFIG_BLE_RUNTIME_ENABLED
+    if (slot.owners != 0 && !runtime.protocolReady &&
+        (runtime.link == LinkState::Scanning ||
+         runtime.link == LinkState::Connecting) &&
+        activeDriver->bleSlotKey(*activeRecord).valid()) {
+      interactiveBleWait = true;
+    }
+#endif
     const bool pairingChanged = activeDriver->consumePairingUpdate(
         activeRecord->instanceId, *activeRecord);
     if (pairingChanged && !isPendingAdd(activeRecord->instanceId)) {
@@ -143,33 +169,61 @@ void DeviceManager::loop() {
         runtime.protocolReady && !configuration_.pendingCommitFailed()) {
       commitPendingAdd();
     }
-    if (slot.owners == 0 && slot.retained &&
-        runtime.link == LinkState::Disconnected &&
-        !runtime.commandPending &&
-        !(runtime.recordingConfirmed && runtime.recording) &&
-        !activeDriver->retainWhileDisconnected(activeRecord->instanceId)) {
-      deactivate(activeRecord->instanceId);
+    const bool intentionallyRetained =
+        activeDriver->retainWhileDisconnected(activeRecord->instanceId);
+    const bool protectedWork =
+        runtime.commandPending ||
+        (runtime.recordingConfirmed && runtime.recording) ||
+        runtime.motionActive;
+    const bool unexpectedlyUnlinked =
+        slot.owners == 0 && slot.retained && !intentionallyRetained &&
+        !protectedWork &&
+        (runtime.link == LinkState::Disconnected ||
+         (!runtime.protocolReady && runtime.link != LinkState::Connected));
+    if (unexpectedlyUnlinked) {
+      if (ownerlessDropGraceMs_ == 0) {
+        deactivate(activeRecord->instanceId);
+      } else if (!slot.dropGraceActive) {
+        slot.dropGraceActive = true;
+        slot.disconnectedSinceMs = nowMs;
+      } else if (static_cast<int32_t>(nowMs - slot.disconnectedSinceMs) >=
+                 static_cast<int32_t>(ownerlessDropGraceMs_)) {
+        deactivate(activeRecord->instanceId);
+      }
+    } else {
+      slot.dropGraceActive = false;
+      slot.disconnectedSinceMs = 0;
     }
   }
+#if defined(ARDUINO) && CONFIG_BLE_RUNTIME_ENABLED
+  ble::bleCentral().setInteractiveScan(interactiveBleWait);
+#endif
 
-  DeviceCommand command;
-  if (!commands_.pop(command)) {
-    return;
-  }
-  CommandResult result;
-  result.requestId = command.requestId;
-  result.instanceId = command.instanceId;
-  result.status = dispatch(command);
-  if (result.status == CommandStatus::Succeeded) {
-    ActiveSlot* slot = slotFor(command.instanceId);
-    if (slot != nullptr && runtimeState(command.instanceId).commandPending) {
-      slot->pendingRequestId = command.requestId;
+  for (size_t processed = 0; processed < kMaxCommandsPerTick; ++processed) {
+    DeviceCommand command;
+    if (!commands_.pop(command)) {
+      break;
     }
-  }
-  if (!results_.push(result)) {
-    CommandResult discarded;
-    results_.pop(discarded);
-    results_.push(result);
+    CommandResult result;
+    result.requestId = command.requestId;
+    result.instanceId = command.instanceId;
+    result.status = dispatch(command);
+    if (result.status == CommandStatus::Succeeded) {
+      ActiveSlot* slot = slotFor(command.instanceId);
+      if (slot != nullptr && runtimeState(command.instanceId).commandPending) {
+        slot->pendingRequestId = command.requestId;
+      }
+    }
+    if (command.trackResult) {
+      if (!results_.push(result)) {
+        CommandResult discarded;
+        results_.pop(discarded);
+        results_.push(result);
+      }
+    } else {
+      lastUntrackedResult_ = result;
+      hasUntrackedResult_ = true;
+    }
   }
 }
 
@@ -501,32 +555,67 @@ bool DeviceManager::ensureBleSlotAvailable(const DeviceRecord& record,
   return bleSlotCount() < CONFIG_MAX_ACTIVE_LINKS || evictOldestIdleBleGroup();
 }
 
+uint8_t DeviceManager::evictionTierForInstance(InstanceId instanceId) const {
+  const DeviceRecord* record = find(instanceId);
+  if (record == nullptr) return 1;
+  DeviceDriver* driver = driverFor(record->driverId);
+  if (driver != nullptr && driver->retainWhileDisconnected(instanceId)) {
+    return 1;
+  }
+  switch (record->driverId) {
+    case DriverId::PhoneCamera:
+    case DriverId::Insta360:
+    case DriverId::Insta360Mini:
+    case DriverId::CanonTrigger:
+      return 2;
+    case DriverId::TascamX8:
+      return 4;
+    default:
+      break;
+  }
+  if (profile(instanceId).type == DeviceType::Recorder) {
+    return 4;
+  }
+  return 3;
+}
+
 bool DeviceManager::evictOldestIdleInstance() {
-  ActiveSlot* oldest = nullptr;
+  ActiveSlot* best = nullptr;
+  uint8_t bestTier = 0xff;
   for (size_t i = 0; i < kMaxActiveInstances; ++i) {
     ActiveSlot& slot = activePool_.slots()[i];
     if (slot.instanceId == kInvalidInstanceId || slot.owners != 0) continue;
     const DeviceRuntimeState runtime = runtimeState(slot.instanceId);
     if (runtime.commandPending ||
-        (runtime.recordingConfirmed && runtime.recording)) {
+        (runtime.recordingConfirmed && runtime.recording) ||
+        runtime.motionActive) {
       continue;
     }
-    if (oldest == nullptr || slot.lastUsed < oldest->lastUsed) oldest = &slot;
+    const uint8_t tier = evictionTierForInstance(slot.instanceId);
+    if (best == nullptr || tier < bestTier ||
+        (tier == bestTier && slot.lastUsed < best->lastUsed)) {
+      best = &slot;
+      bestTier = tier;
+    }
   }
-  if (oldest == nullptr) return false;
-  deactivate(oldest->instanceId);
+  if (best == nullptr) return false;
+  deactivate(best->instanceId);
   return true;
 }
 
 bool DeviceManager::evictOldestIdleBleGroup() {
-  BleSlotKey oldest;
-  uint32_t oldestUse = 0;
+  BleSlotKey best;
+  uint8_t bestTier = 0xff;
+  uint32_t bestUse = 0;
   for (size_t i = 0; i < kMaxActiveInstances; ++i) {
     const ActiveSlot& candidate = activePool_.slots()[i];
     if (candidate.instanceId == kInvalidInstanceId) continue;
     const BleSlotKey key = bleSlotKey(candidate.instanceId);
     if (!key.valid()) continue;
     bool safe = true;
+    bool allRetainedOffline = true;
+    size_t memberCount = 0;
+    uint8_t groupTier = 0;
     uint32_t groupUse = 0;
     for (size_t j = 0; j < kMaxActiveInstances; ++j) {
       const ActiveSlot& member = activePool_.slots()[j];
@@ -536,23 +625,37 @@ bool DeviceManager::evictOldestIdleBleGroup() {
       }
       const DeviceRuntimeState runtime = runtimeState(member.instanceId);
       if (member.owners != 0 || runtime.commandPending ||
-          (runtime.recordingConfirmed && runtime.recording)) {
+          (runtime.recordingConfirmed && runtime.recording) ||
+          runtime.motionActive) {
         safe = false;
         break;
       }
+      ++memberCount;
+      const uint8_t memberTier = evictionTierForInstance(member.instanceId);
+      if (memberTier != 1) allRetainedOffline = false;
+      if (memberTier > groupTier) groupTier = memberTier;
       if (member.lastUsed > groupUse) groupUse = member.lastUsed;
     }
-    if (safe && (!oldest.valid() || groupUse < oldestUse)) {
-      oldest = key;
-      oldestUse = groupUse;
+    if (!safe || memberCount == 0) continue;
+    if (allRetainedOffline) {
+      groupTier = 1;
+    } else if (key.family == DriverId::PanelOwnedMesh && memberCount >= 3 &&
+               groupTier < 4) {
+      groupTier = 4;
+    }
+    if (!best.valid() || groupTier < bestTier ||
+        (groupTier == bestTier && groupUse < bestUse)) {
+      best = key;
+      bestTier = groupTier;
+      bestUse = groupUse;
     }
   }
-  if (!oldest.valid()) return false;
+  if (!best.valid()) return false;
   InstanceId members[kMaxActiveInstances] = {};
   size_t memberCount = 0;
   for (size_t i = 0; i < kMaxActiveInstances; ++i) {
     if (activePool_.slots()[i].instanceId != kInvalidInstanceId &&
-        bleSlotKey(activePool_.slots()[i].instanceId) == oldest) {
+        bleSlotKey(activePool_.slots()[i].instanceId) == best) {
       members[memberCount++] = activePool_.slots()[i].instanceId;
     }
   }
@@ -569,7 +672,9 @@ CommandStatus DeviceManager::disconnect(InstanceId instanceId, bool confirmed) {
   if (ownedBy(instanceId, ConnectionOwner::Sequence) || runtime.commandPending) {
     return CommandStatus::Busy;
   }
-  if (runtime.recordingConfirmed && runtime.recording && !confirmed) {
+  if (((runtime.recordingConfirmed && runtime.recording) ||
+       runtime.motionActive) &&
+      !confirmed) {
     return CommandStatus::ConfirmationRequired;
   }
   deactivate(instanceId);
@@ -603,8 +708,10 @@ void DeviceManager::deactivateAll() {
 }
 
 bool DeviceManager::enqueue(DeviceCommand command, uint32_t* assignedRequestId) {
+  command.trackResult = assignedRequestId != nullptr || command.requestId != 0;
   if (command.requestId == 0) {
     command.requestId = nextRequestId_++;
+    if (nextRequestId_ == 0) nextRequestId_ = 1;
   }
   if (!commands_.push(command)) return false;
   if (assignedRequestId != nullptr) *assignedRequestId = command.requestId;
@@ -638,6 +745,18 @@ bool DeviceManager::takeResult(uint32_t requestId, CommandResult& result) {
         return candidate.requestId == requestId;
       },
       result);
+}
+
+bool DeviceManager::popResult(CommandResult& result) {
+  if (results_.pop(result)) {
+    return true;
+  }
+  if (hasUntrackedResult_) {
+    result = lastUntrackedResult_;
+    hasUntrackedResult_ = false;
+    return true;
+  }
+  return false;
 }
 
 DeviceRuntimeState DeviceManager::runtimeState(InstanceId instanceId) const {

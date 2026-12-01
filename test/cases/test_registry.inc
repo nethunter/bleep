@@ -105,5 +105,11 @@ int main(int, char**) {
   RUN_TEST(test_wifi_arbiter_refcount_prevents_premature_off_and_cancels_settle);
   RUN_TEST(test_firmware_update_policy_respects_user_activity_and_auto_check_toggle);
   RUN_TEST(test_panel_settings_v3_shoot_preferences_and_v2_compatibility);
+  RUN_TEST(test_ble_central_disconnect_non_connected_transitions_immediately);
+  RUN_TEST(test_ble_central_radio_lease_decoupled_from_link_slots);
+  RUN_TEST(test_ble_central_pre_connect_params_cache_and_interactive_scan);
+  RUN_TEST(test_mesh_store_separate_sequence_backend_and_cursor_restore);
+  RUN_TEST(test_proxy_transport_cooldown_and_zhiyun_to_aputure_failover);
+  RUN_TEST(test_device_manager_priority_lru_motion_protection_and_drop_grace);
   return UNITY_END();
 }

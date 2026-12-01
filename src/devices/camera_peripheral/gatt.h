@@ -16,4 +16,8 @@ struct GattServices {
 // or phone connection exists.
 bool ensureGattServices(NimBLEServer* server, GattServices& services);
 
+// Clears cached HID/service handles after NimBLEDevice::deinit(true) destroys
+// the NimBLEServer so the next NimBLEDevice::init() cleanly re-registers GATT.
+void resetGattState();
+
 }  // namespace studio::camera_peripheral

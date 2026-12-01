@@ -9,6 +9,7 @@ class Repository {
   bool begin();
   bool save();
   bool replace(const StoreData& replacement);
+  bool loaded() const { return loaded_; }
   StoreData& data() { return data_; }
   const StoreData& data() const { return data_; }
   SequenceAllocator& sequences() { return sequences_; }
