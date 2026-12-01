@@ -2359,13 +2359,6 @@ void simScrollAboutToEnd() {
   }
 }
 
-void simHoldFirmwareRecovery() {
-  if (firmwareUpdateRollback == nullptr) return;
-  lv_event_send(firmwareUpdateRollback, LV_EVENT_PRESSED, nullptr);
-  delay(3001);
-  tick();
-}
-
 void simStartFirmwareRecoveryHold() {
   if (firmwareUpdateRollback != nullptr) {
     lv_event_send(firmwareUpdateRollback, LV_EVENT_PRESSED, nullptr);

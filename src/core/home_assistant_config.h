@@ -27,7 +27,6 @@ class HomeAssistantConfigStore {
 
   ConfigLoadStatus load(HomeAssistantConfig& config);
   bool save(const HomeAssistantConfig& config);
-  bool clear();
 
  private:
   IConfigBackend& backend_;

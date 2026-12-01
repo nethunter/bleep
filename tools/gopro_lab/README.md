@@ -12,18 +12,17 @@ The lab deliberately separates four facts:
 3. status 10 (`Encoding`) independently reported the requested state; and
 4. the operator observed the physical camera start or stop.
 
-A successful command response is not recording-state confirmation. The current
-firmware stops at step 2. This lab subscribes to Query Response (`GP-0077`) and
-registers status 10 so that a firmware repair can be based on camera-originated
-state.
+A successful command response is not recording-state confirmation. This lab
+subscribes to Query Response (`GP-0077`) and registers status 10 so
+camera-originated `Encoding` state can be verified independently of command ACKs.
 
 ## Environment
 
 The repository's documented PlatformIO virtual environment already includes
-Bleak. If a worktree has no `.venv`, use the main checkout's interpreter:
+Bleak. Run from the repository root:
 
 ```sh
-LAB_PYTHON="/Users/nethunter/dev/bleep/.venv/bin/python"
+LAB_PYTHON="./.venv/bin/python"
 "$LAB_PYTHON" -m unittest -v tools/gopro_lab/test_protocol.py
 ```
 

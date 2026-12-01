@@ -16,7 +16,7 @@ from reportlab.platypus import Paragraph
 
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = Path(__file__).with_name("bleep-pocket-guide-2up.pdf")
-WIDE_LOGO = ROOT / "website" / "assets" / "logo-wide.png"
+WIDE_LOGO = ROOT / "assets" / "bleep_logo.png"
 
 PAGE_SIZE = landscape(TABLOID)
 PANEL_W = 69 * mm

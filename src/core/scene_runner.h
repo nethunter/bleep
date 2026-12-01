@@ -45,7 +45,6 @@ class SceneRunner {
   using TargetSet = SceneTargetSet;
 
   bool collectTargets(const SceneRecord& record, TargetSet& out) const;
-  bool containsTarget(const TargetSet& targets, InstanceId instanceId) const;
   bool activateTargets(const TargetSet& targets);
   bool activateDeferredHomeAssistantTargets();
   void releaseTargets(const TargetSet& targets);

@@ -201,11 +201,4 @@ void close() {
 
 bool active() { return overlay != nullptr; }
 
-#ifdef UI_SIMULATOR
-void simSetPassword(const char* password) {
-  if (textArea != nullptr) lv_textarea_set_text(textArea, password != nullptr ? password : "");
-}
-void simSave() { if (textArea != nullptr) onSave(nullptr); }
-#endif
-
 }  // namespace studio_ui::wifi_password_prompt

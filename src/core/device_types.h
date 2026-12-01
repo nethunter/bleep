@@ -191,8 +191,6 @@ enum class ConnectionOwner : uint8_t {
   Sequence = 1u << 1,
 };
 
-constexpr size_t kInstanceIdTextCapacity = 16;
-constexpr size_t kDriverIdTextCapacity = 24;
 constexpr size_t kDeviceNameCapacity = 32;
 constexpr size_t kBleAddressCapacity = 20;
 constexpr size_t kBleNameCapacity = 40;

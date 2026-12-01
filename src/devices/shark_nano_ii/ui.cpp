@@ -74,12 +74,10 @@ const char* const kSlotLetters[shark::kKeypointCount] = {"A", "B", "C", "D", "E"
 // Palette.
 constexpr uint32_t kColBg = 0x05070A;
 constexpr uint32_t kColPanel = 0x12161D;
-constexpr uint32_t kColPanelRaised = 0x1A2029;
 constexpr uint32_t kColAccent = 0x35C7F2;
 constexpr uint32_t kColAccentDim = 0x1E5A6B;
 constexpr uint32_t kColText = 0xF3F4F6;
 constexpr uint32_t kColMuted = 0x8A94A6;
-constexpr uint32_t kColPresent = 0x4ADE80;
 constexpr uint32_t kColAbsent = 0x3A3F4A;
 
 // 240 round panel: keep chrome inside the inscribed circle so corner controls

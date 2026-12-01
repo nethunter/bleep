@@ -27,9 +27,6 @@ class FakeBleBackend : public IBleCentralBackend {
 
   bool emit(const Event& event);
   bool emitAdvertisement(const Advertisement& advertisement);
-  void setBeginResult(bool value) { beginResult_ = value; }
-  void setConnectResult(bool value) { connectResult_ = value; }
-  void setSecureResult(bool value) { secureResult_ = value; }
   void setParameterUpdateResult(bool value) { parameterUpdateResult_ = value; }
 
   bool initialized() const { return initialized_; }
@@ -42,7 +39,6 @@ class FakeBleBackend : public IBleCentralBackend {
   uint32_t secureCalls(LinkHandle link) const;
   uint32_t parameterUpdateCalls(LinkHandle link) const;
   const ConnectionParameters& lastParameters(LinkHandle link) const;
-  const Address& lastConnectAddress(LinkHandle link) const;
   uint32_t bondDeleteCalls() const { return bondDeleteCalls_; }
 
  private:
@@ -75,9 +71,6 @@ class FakeBleBackend : public IBleCentralBackend {
   uint32_t scanStarts_ = 0;
   uint32_t scanStops_ = 0;
   uint32_t bondDeleteCalls_ = 0;
-  bool beginResult_ = true;
-  bool connectResult_ = true;
-  bool secureResult_ = true;
   bool parameterUpdateResult_ = true;
   bool initialized_ = false;
   bool scanning_ = false;

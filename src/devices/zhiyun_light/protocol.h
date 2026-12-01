@@ -12,8 +12,6 @@ constexpr bool supportsRgb(MolusModel model) {
   return model == MolusModel::X60Rgb;
 }
 
-constexpr const char* kProxyServiceUuid =
-    "00001828-0000-1000-8000-00805f9b34fb";
 constexpr const char* kProxyAdvertisedService = "1828";
 constexpr const char* kControlServiceUuid =
     "0000fee9-0000-1000-8000-00805f9b34fb";

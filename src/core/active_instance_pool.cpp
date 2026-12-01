@@ -45,11 +45,6 @@ void ActiveInstancePool::remove(InstanceId instanceId) {
   if (count_ > 0) --count_;
 }
 
-void ActiveInstancePool::releaseOwner(Slot& slot, ConnectionOwner owner) {
-  slot.owners &= ~ownerBit(owner);
-  touch(slot);
-}
-
 void ActiveInstancePool::touch(Slot& slot) {
   ++useCounter_;
   if (useCounter_ == 0) useCounter_ = 1;

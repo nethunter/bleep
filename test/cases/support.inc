@@ -147,7 +147,7 @@ class FakeDriver : public studio::DeviceDriver {
   }
   studio::BleSlotKey bleSlotKey(
       const studio::DeviceRecord& record) const override {
-    if (noBleSlot || id_ == studio::DriverId::HomeAssistant) return {};
+    if (id_ == studio::DriverId::HomeAssistant) return {};
     return {sharedBleFamily != studio::DriverId::Unknown ? sharedBleFamily
                                                          : id_,
             sharedBleGroup != 0 ? sharedBleGroup : record.instanceId};
@@ -164,7 +164,6 @@ class FakeDriver : public studio::DeviceDriver {
       }
       id = record.instanceId;
       active = true;
-      activeInstance = record.instanceId;
       ++activationCount;
       if (activationSequence != nullptr && firstActivationOrder == 0) {
         firstActivationOrder = ++(*activationSequence);
@@ -191,21 +190,18 @@ class FakeDriver : public studio::DeviceDriver {
       break;
     }
     active = false;
-    activeInstance = studio::kInvalidInstanceId;
     for (studio::InstanceId id : activeInstances) {
       if (id != studio::kInvalidInstanceId) {
         active = true;
-        activeInstance = id;
         break;
       }
     }
   }
-  void loop() override { ++loopCount; }
+  void loop() override {}
   studio::CommandStatus dispatch(const studio::DeviceCommand& command) override {
     lastCommand = command.type;
     lastValue0 = command.value0;
     lastValue1 = command.value1;
-    lastValue2 = command.value2;
     ++dispatchCount;
     if (failCommandCount > 0 && command.type == failCommand) {
       --failCommandCount;
@@ -271,11 +267,9 @@ class FakeDriver : public studio::DeviceDriver {
       return false;
     }
     pairingUpdatePending = false;
-    record.paired = pairingValue;
-    if (pairingValue) {
-      std::strcpy(record.bleAddress, "11:22:33:44:55:66");
-      std::strcpy(record.bleName, "Test device");
-    }
+    record.paired = true;
+    std::strcpy(record.bleAddress, "11:22:33:44:55:66");
+    std::strcpy(record.bleName, "Test device");
     return true;
   }
 
@@ -283,7 +277,6 @@ class FakeDriver : public studio::DeviceDriver {
   bool ready = true;
   bool forceDisconnected = false;
   bool intentionalOffline = false;
-  bool noBleSlot = false;
   uint32_t sharedBleGroup = 0;
   studio::DriverId sharedBleFamily = studio::DriverId::Unknown;
   bool commandPending = false;
@@ -292,7 +285,6 @@ class FakeDriver : public studio::DeviceDriver {
   bool recordingConfirmed = false;
   bool recording = false;
   bool pairingRejected = false;
-  studio::InstanceId activeInstance = studio::kInvalidInstanceId;
   studio::InstanceId
       activeInstances[studio::DeviceManager::kMaxActiveInstances] = {};
   int activationCount = 0;
@@ -302,7 +294,6 @@ class FakeDriver : public studio::DeviceDriver {
   int* activationSequence = nullptr;
   int firstActivationOrder = 0;
   int deactivationCount = 0;
-  int loopCount = 0;
   int dispatchCount = 0;
   studio::CommandType failCommand = studio::CommandType::Refresh;
   int failCommandCount = 0;
@@ -314,12 +305,10 @@ class FakeDriver : public studio::DeviceDriver {
   bool onboardingScanning = true;
   bool onboardingSelected = false;
   bool pairingUpdatePending = false;
-  bool pairingValue = true;
   studio::CommandType lastCommand = studio::CommandType::Refresh;
   uint32_t capabilityClearMask = 0;
   int32_t lastValue0 = 0;
   int32_t lastValue1 = 0;
-  int32_t lastValue2 = 0;
 
  private:
   studio::DriverId id_;

@@ -10,7 +10,6 @@ bool running = false;
 bool lan = false;
 Status simulatedStatus = Status::Ready;
 const char* simulatedMessage = "Set up studio Wi-Fi";
-char simulatedSavedSsid[33] = "Studio-WiFi";
 }
 bool begin() {
   if (running) return true;
@@ -33,12 +32,6 @@ const char* qrPayload() {
              : "WIFI:T:nopass;S:Bleep-Setup-0192C;;";
 }
 const char* unitId() { return "BLP-0123456789AB"; }
-SavedWifiSummary savedWifiSummary() {
-  SavedWifiSummary summary;
-  summary.configured = simulatedSavedSsid[0] != '\0';
-  std::strncpy(summary.ssid, simulatedSavedSsid, sizeof(summary.ssid) - 1);
-  return summary;
-}
 void simSetLan(bool connected) {
   lan = connected;
   simulatedStatus = Status::Ready;
@@ -47,11 +40,6 @@ void simSetLan(bool connected) {
 void simSetWifiFeedback(Status status, const char* message) {
   simulatedStatus = status;
   simulatedMessage = message;
-}
-void simSetSavedWifi(const char* ssid) {
-  std::strncpy(simulatedSavedSsid, ssid != nullptr ? ssid : "",
-               sizeof(simulatedSavedSsid) - 1);
-  simulatedSavedSsid[sizeof(simulatedSavedSsid) - 1] = '\0';
 }
 }  // namespace portal
 
@@ -174,11 +162,6 @@ WifiScanResult wifiScanResults[kWifiScanLimit] = {};
 size_t wifiScanCount = 0;
 uint8_t lastSetupClientCount = 0xff;
 
-const char kStyle[] PROGMEM = R"HTML(<style>
-:root{color-scheme:dark;--bg:#05070a;--panel:#12161d;--ink:#f3f4f6;--muted:#8a94a6;--cyan:#35c7f2}
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 20% 0,#12303b 0,transparent 38%),var(--bg);color:var(--ink);font:15px ui-monospace,SFMono-Regular,Menlo,monospace}main{max-width:760px;margin:auto;padding:32px 18px 80px}header{border-left:4px solid var(--cyan);padding-left:16px;margin-bottom:24px}h1{font-size:28px;letter-spacing:.08em;margin:0}header p,.hint{color:var(--muted)}section{background:var(--panel);border:1px solid #27313d;border-radius:14px;padding:18px;margin:14px 0;box-shadow:0 20px 50px #0008}h2{font-size:14px;color:var(--cyan);letter-spacing:.14em;text-transform:uppercase;margin:0 0 14px}label{display:block;color:var(--muted);font-size:12px;margin:12px 0 5px}input{width:100%;background:#080b10;border:1px solid #35404e;border-radius:8px;color:var(--ink);padding:11px;font:inherit}input:focus{outline:2px solid var(--cyan);border-color:transparent}.entity{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 0;border-top:1px solid #252d38}.entity:first-of-type{border-top:0}button{background:var(--cyan);color:#021016;border:0;border-radius:9px;padding:12px 18px;font:700 14px inherit;cursor:pointer}.secondary{background:#27313d;color:var(--ink)}button:disabled{opacity:.5;cursor:wait}#results,#networks{display:grid;gap:6px;margin-top:10px}.result{background:#090d12;border:1px solid #27313d;border-radius:8px;padding:10px;text-align:left;color:var(--ink)}#feedback{margin-top:16px;padding:12px;border:1px solid #35404e;border-radius:8px;white-space:pre-wrap}.ok{border-color:#36d399!important;color:#75e8b7}.bad{border-color:#fb7185!important;color:#fda4af}small{color:var(--muted)}@media(max-width:520px){.entity{grid-template-columns:1fr}}
-</style>)HTML";
-
 void setStatus(Status value, const char* message) {
   currentStatus = value;
   std::strncpy(statusMessage, message, sizeof(statusMessage) - 1);
@@ -192,14 +175,6 @@ bool requireStage(bool requireLan) {
   if (lanMode == requireLan) return true;
   server->send(404, "text/plain", "Portal stage changed; use the address on the panel");
   return false;
-}
-
-void sendPage(const char* head, const char* body) {
-  server->setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server->send(200, "text/html", "");
-  server->sendContent_P(head);
-  server->sendContent_P(kStyle);
-  server->sendContent_P(body);
 }
 
 void sendPortalPage() {
@@ -1377,20 +1352,6 @@ const char* unitId() {
         studio::canonicalPanelHardwareId(ESP.getEfuseMac()), panelIdentity);
   }
   return panelIdentity;
-}
-
-SavedWifiSummary savedWifiSummary() {
-  SavedWifiSummary summary;
-  studio::PreferencesHomeAssistantBackend backend;
-  studio::HomeAssistantConfigStore store(backend);
-  studio::HomeAssistantConfig config;
-  const studio::ConfigLoadStatus status = store.load(config);
-  if (status != studio::ConfigLoadStatus::Corrupt && config.wifiConfigured &&
-      config.wifiSsid[0] != '\0') {
-    summary.configured = true;
-    std::strncpy(summary.ssid, config.wifiSsid, sizeof(summary.ssid) - 1);
-  }
-  return summary;
 }
 
 }  // namespace portal

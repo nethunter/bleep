@@ -39,15 +39,6 @@ bool commandAllowedInScene(CommandType type) {
   return trait != nullptr && trait->sceneAllowed;
 }
 
-Capability requiredCapability(CommandType type) {
-  const CommandTrait* trait = commandTrait(type);
-  if (trait == nullptr || trait->requiredMask == 0 ||
-      (trait->requiredMask & (trait->requiredMask - 1)) != 0) {
-    return Capability::None;
-  }
-  return static_cast<Capability>(trait->requiredMask);
-}
-
 uint32_t requiredCapabilities(CommandType type) {
   const CommandTrait* trait = commandTrait(type);
   return trait != nullptr ? trait->requiredMask : 0;

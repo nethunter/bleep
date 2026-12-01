@@ -27,7 +27,6 @@ class ActiveInstancePool {
 
   bool add(InstanceId instanceId, ConnectionOwner owner);
   void remove(InstanceId instanceId);
-  void releaseOwner(Slot& slot, ConnectionOwner owner);
   void touch(Slot& slot);
 
   InstanceId foregroundInstance() const;

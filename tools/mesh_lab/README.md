@@ -53,11 +53,6 @@ Generic OnOff Get messages between two logical nodes while retaining one BLE
 connection to `--proxy-address`. It reserves every sequence number before the
 connection attempt and prints the encrypted notifications for offline decode.
 
-`vendor-power-soak --count 20 --interval 1` repeats the confirmed read-only
-group power poll over one retained proxy connection. A healthy two-member mesh
-should return two authenticated, independently sourced statuses per request.
-It does not change emitter state.
-
 `sig-subscribe` adds the target node's Generic OnOff Server to the mesh state's
 group address. After subscribing each member, `group-onoff-get` sends one Get
 to that group; each reachable member should return its own sourced status.
@@ -70,12 +65,12 @@ and `raw-group --access HEX` are restricted to short, already-understood lab
 payloads; do not use them for destructive or unknown opcode fuzzing.
 
 After subscribing each tested vendor model to the panel-owned group,
-`vendor-power-get`, `vendor-power-on`, and `vendor-power-off` use the confirmed
-Ace 25c/MC Pro group protocol. The Set operations change real emitter power;
-`vendor-power-get` returns one authenticated, source-addressed status per
-reachable member. These commands deliberately target the mesh group: the same
-captured power payload sent to either node's unicast address had no observed
-effect. Run a Get after a Set and treat missing members as stale, not Off.
+`vendor-power-on` and `vendor-power-off` send the captured Ace 25c/MC Pro
+vendor power payloads to the group. Note: the payload `26 0e ... 0e` once
+assumed to be a read-only group power poll is actually a group power-on command
+and was removed from `mesh_probe.py` so it is never sent as a poll. See
+`docs/protocols/devices/aputure-sidus-mesh.md` for confirmed unicast power/look
+routing.
 
 `listen --listen 20 --proxy-address GATEWAY` opens a passive Mesh Proxy
 notification window without sending an access message. Use it while operating
@@ -127,4 +122,4 @@ The tool prints raw radio addresses, so keep its output outside the repository
 with the rest of the private capture material. The two-fixture capture decoded
 with it proved that the vendor routes a second Zhiyun member's control through
 the first fixture's retained `0xFEE9` gateway link, each member on its own
-stable selector; see `docs/protocols/zhiyun-x100.md`.
+stable selector; see `docs/protocols/devices/zhiyun-molus.md`.

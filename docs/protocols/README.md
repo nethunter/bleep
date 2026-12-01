@@ -1,47 +1,54 @@
-# Protocol research
+# Protocol Research & Specifications
 
-The protocol notes here were derived from controlled captures and public
-research. The public repository keeps extracted command vectors, annotated
-behavior, hashes of the original research material, and confidence labels. It
-does not ship raw packet captures.
+Evidence-backed wire, transport, and system protocol documentation for Ble(e)p.
+Public docs retain only extracted golden vectors, annotated behavior, SHA-256
+hashes of private source captures, confidence labels, and unresolved fields —
+never raw captures, radio addresses, credentials, or private filesystem paths.
 
-- [Tascam Portacapture X8](tascam-x8.md)
-- [Canon smartphone-mode BLE](canon-smartphone-ble.md)
-- [Insta360 GPS Remote](insta360-gps-remote.md) — implemented X3/X4/X4 Air/X5 path
-- [Insta360 Mini Remote](insta360-mini-remote.md) — implemented X5/X6 capture-backed path; panel gate open
-- [GoPro Open GoPro BLE](gopro-open-gopro.md)
-- [Zhiyun MOLUS X100](zhiyun-x100.md)
-- [Zhiyun MOLUS X60RGB](zhiyun-x60rgb.md)
-- [Android screen-recording + HCI capture workflow](capture-workflow.md)
-- [Desktop BLE protocol harnesses](desktop-protocol-harness.md) — active
-  central/client and macOS peripheral testing
-- [Captive Portal discovery](captive-portal-discovery.md) — SoftAP DNS and
-  phone connectivity-probe behavior
-- [Signed firmware update protocol](firmware-update.md) — manifest, signature,
-  replay, target, payload, boot-validation, and rollback rules
+## Coverage matrix
 
-Raw captures were removed before publication because radio traces can contain
-stable addresses, nearby device names, phone/camera identifiers, pairing
-material, host paths, and unrelated traffic. A small filtered capture can still
-leak identifiers in metadata or advertisements.
+### Device wire protocols (`devices/`)
 
-For contributions:
+| Protocol | Status | Source | Tests / Lab | Spec |
+| --- | --- | --- | --- | --- |
+| iFootage Shark Nano II | Confirmed | `src/devices/shark_nano_ii/` | `device_protocol_cases.inc` | [ifootage-shark-nano-ii.md](devices/ifootage-shark-nano-ii.md) |
+| Aputure / amaran Sidus Mesh | Confirmed (bounded) / Research | `src/devices/aputure_light/` | `mesh_light_cases.inc`, `tools/mesh_lab/` | [aputure-sidus-mesh.md](devices/aputure-sidus-mesh.md) |
+| Zhiyun MOLUS (X100 / X60RGB) | Experimental (bench verified) | `src/devices/zhiyun_light/` | `mesh_light_cases.inc`, `tools/mesh_lab/` | [zhiyun-molus.md](devices/zhiyun-molus.md) |
+| Canon BR-E1 Trigger | Confirmed | `src/devices/canon_trigger/` | `device_protocol_cases.inc` | [canon-br-e1-trigger.md](devices/canon-br-e1-trigger.md) |
+| Canon Smartphone BLE | Confirmed (bounded) | `src/devices/canon_ble/` | `device_protocol_cases.inc` | [canon-smartphone-ble.md](devices/canon-smartphone-ble.md) |
+| GoPro Open GoPro BLE | Confirmed (MAX2) | `src/devices/gopro/` | `device_protocol_cases.inc`, `tools/gopro_lab/` | [gopro-open-gopro.md](devices/gopro-open-gopro.md) |
+| Insta360 GPS & Mini Remote | Confirmed (X5) / Implemented candidate (X6) | `src/devices/insta360/` | `device_protocol_cases.inc`, `tools/insta360_lab/` | [insta360-remote.md](devices/insta360-remote.md) |
+| DJI Osmo BLE | Confirmed (bounded) | `src/devices/dji_osmo/` | `device_protocol_cases.inc` | [dji-osmo.md](devices/dji-osmo.md) |
+| Phone Camera BLE HID | Confirmed (Pixel 9) / Experimental | `src/devices/phone_camera/`, `src/devices/camera_peripheral/` | `ble_cases.inc` | [phone-camera-hid.md](devices/phone-camera-hid.md) |
+| Sony RMT-P1BT | Research / Blocked | `src/devices/action_camera_research/` | — | [sony-rmt-p1bt.md](devices/sony-rmt-p1bt.md) |
+| Tascam Portacapture X8 (AK-BT1) | Confirmed (bounded) | `src/devices/tascam_x8/` | `device_protocol_cases.inc` | [tascam-portacapture-x8.md](devices/tascam-portacapture-x8.md) |
+| Home Assistant Local (REST + WS) | Experimental (hardware verified) | `src/devices/home_assistant/` | `device_protocol_cases.inc` | [home-assistant-local.md](devices/home-assistant-local.md) |
 
-1. follow the [capture workflow](capture-workflow.md) so app actions, ATT
-   traffic, reported state, and physical behavior remain distinguishable;
-2. use the [desktop harness workflow](desktop-protocol-harness.md) when active
-   protocol validation can safely isolate the protocol from firmware;
-3. extract the smallest golden request/response or notification vectors needed
-   to reproduce the conclusion;
-4. replace device-specific identifiers and omit credential-bearing values;
-5. document capture conditions, packet order, and the original capture's
-   SHA-256 while keeping the raw material private;
-6. keep confirmed behavior separate from `Research`, `Hypothesis`, and
-   `Blocked` conclusions;
-7. do not attach raw captures or mobile bugreports to public issues or pull
-   requests.
+### Internal & shared system protocols (`system/`)
 
-Every protocol implementation or research tranche must add or update its note
-in this directory at the same time as the code. Record known frame directions,
-state transitions, confidence, capture provenance, and unresolved fields; do
-not leave the implementation as the only protocol specification.
+| Subsystem | Source | Tests | Spec |
+| --- | --- | --- | --- |
+| Shared Bluetooth Mesh Core | `src/core/mesh/`, `src/devices/aputure_light/crypto.*` | `mesh_light_cases.inc` | [bluetooth-mesh-core.md](system/bluetooth-mesh-core.md) |
+| Captive Portal Discovery | `src/captive_dns_codec.*`, `src/portal_service.cpp` | `captive_dns_cases.inc` | [captive-portal-discovery.md](system/captive-portal-discovery.md) |
+| Signed Firmware Update & Recovery | `src/firmware_update.*`, `src/core/recovery_journal.*` | `firmware_update_cases.inc`, `scripts/test_firmware_update_tools.py` | [firmware-update.md](system/firmware-update.md) |
+
+### Reverse-engineering methodology (`guides/`)
+
+| Guide | Purpose | Link |
+| --- | --- | --- |
+| Android BLE Capture Workflow | Synchronized screen recording + `adb bugreport` HCI snoop workflow | [capture-workflow.md](guides/capture-workflow.md) |
+| Desktop BLE Protocol Harnesses | Role selection, CoreBluetooth peripheral & Bleak central lab patterns | [desktop-protocol-harness.md](guides/desktop-protocol-harness.md) |
+
+## Confidence labels & privacy rules
+
+- `Confirmed`: repeated capture-backed or hardware behavior with correlated state and, for physical commands, independent physical observation.
+- `Research`: captured behavior whose limits, semantics, or edge cases remain incomplete.
+- `Hypothesis`: proposed interpretation needing a discriminating capture or hardware test.
+- `Blocked`: missing evidence is named; implementation must not guess.
+
+Never commit raw packet captures, bugreports, pairing keys, serial numbers, or
+private host paths. When adding or updating a protocol:
+
+1. Follow [capture-workflow.md](guides/capture-workflow.md) (and [desktop-protocol-harness.md](guides/desktop-protocol-harness.md) when prototyping on desktop).
+2. Extract minimal sanitized golden vectors and record source capture SHA-256 hashes.
+3. Document wire framing, initialization order, state truthfulness rules, unresolved fields, and hardware gates under `devices/` (or `system/`) in the same tranche as code changes.

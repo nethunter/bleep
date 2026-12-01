@@ -12,8 +12,8 @@ size_t slotIndex(LinkHandle link) {
 
 bool FakeBleBackend::begin() {
   ++beginCalls_;
-  initialized_ = beginResult_;
-  return beginResult_;
+  initialized_ = true;
+  return true;
 }
 
 void FakeBleBackend::shutdown() {
@@ -64,7 +64,7 @@ bool FakeBleBackend::connect(LinkHandle link, const Address& address,
   ++slots_[index].connectCalls;
   slots_[index].lastAddress = address;
   slots_[index].security = security;
-  return connectResult_;
+  return true;
 }
 
 void FakeBleBackend::disconnect(LinkHandle link) {
@@ -81,7 +81,7 @@ bool FakeBleBackend::secure(LinkHandle link, SecurityPolicy security) {
   }
   ++slots_[index].secureCalls;
   slots_[index].security = security;
-  return secureResult_;
+  return true;
 }
 
 bool FakeBleBackend::updateConnectionParameters(
@@ -177,12 +177,6 @@ const ConnectionParameters& FakeBleBackend::lastParameters(
   const size_t index = slotIndex(link);
   return index < CONFIG_MAX_ACTIVE_LINKS ? slots_[index].lastParameters
                                          : empty;
-}
-
-const Address& FakeBleBackend::lastConnectAddress(LinkHandle link) const {
-  static const Address empty;
-  const size_t index = slotIndex(link);
-  return index < CONFIG_MAX_ACTIVE_LINKS ? slots_[index].lastAddress : empty;
 }
 
 }  // namespace studio::ble

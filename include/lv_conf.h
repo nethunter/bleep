@@ -39,6 +39,7 @@
 #define LV_FONT_MONTSERRAT_14 0
 #define LV_FONT_MONTSERRAT_16 0
 #define LV_FONT_MONTSERRAT_20 0
+#define LV_FONT_ROBOTO_12 1
 #define LV_FONT_ROBOTO_14 1
 #define LV_FONT_ROBOTO_16 1
 #define LV_FONT_ROBOTO_20 1
@@ -53,6 +54,7 @@
 #define LV_FONT_MONTSERRAT_14 1
 #define LV_FONT_MONTSERRAT_16 1
 #define LV_FONT_MONTSERRAT_20 1
+#define LV_FONT_ROBOTO_12 0
 #define LV_FONT_ROBOTO_14 0
 #define LV_FONT_ROBOTO_16 0
 #define LV_FONT_ROBOTO_20 0
@@ -71,7 +73,7 @@
 #define LV_USE_DROPDOWN 0
 #define LV_USE_IMG 1
 #define LV_USE_LABEL 1
-#define LV_USE_LIST 1
+#define LV_USE_LIST 0
 #define LV_USE_LINE 0
 #define LV_USE_OBJ 1
 #define LV_USE_ROLLER 0
@@ -96,11 +98,11 @@
 #define LV_USE_COLORWHEEL 1
 #define LV_USE_ANIMIMG 0
 #define LV_USE_IMGBTN 0
-#define LV_USE_KEYBOARD 1
+#define LV_USE_KEYBOARD 0
 #define LV_USE_LED 0
 #define LV_USE_MENU 0
 #define LV_USE_METER 0
-#define LV_USE_MSGBOX 1
+#define LV_USE_MSGBOX 0
 #define LV_USE_SPAN 0
 #define LV_USE_SPINBOX 1
 #define LV_USE_SPINNER 1

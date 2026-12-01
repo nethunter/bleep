@@ -110,11 +110,6 @@ bool SceneRunner::collectTargets(const SceneRecord& record, TargetSet& out) cons
   return targetLease_.collect(record, out);
 }
 
-bool SceneRunner::containsTarget(const TargetSet& targets,
-                                 InstanceId instanceId) const {
-  return targetLease_.contains(targets, instanceId);
-}
-
 bool SceneRunner::activateTargets(const TargetSet& targets) {
   homeAssistantDeferred_ = false;
   homeAssistantPreparation_ = false;

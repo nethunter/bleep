@@ -38,8 +38,6 @@ class DeviceRegistry {
   RegistryStatus remove(InstanceId instanceId);
   RegistryStatus rename(InstanceId instanceId, const char* displayName);
   RegistryStatus setEnabled(InstanceId instanceId, bool enabled);
-  RegistryStatus updatePairing(InstanceId instanceId, const char* address, uint8_t addressType,
-                               const char* advertisedName);
   RegistryStatus clearPairing(InstanceId instanceId);
   RegistryStatus configureHomeAssistant(InstanceId instanceId,
                                         HomeAssistantDomain domain,

@@ -37,7 +37,6 @@ class SharkClient : public studio::ble::BleCentralDelegate {
 
   // Connection management.
   void startScan();
-  void disconnectLink();
   void forgetDevice();
   bool consumePairingUpdate(char* address, size_t addressCapacity, uint8_t& addressType,
                             char* name, size_t nameCapacity, bool& paired);

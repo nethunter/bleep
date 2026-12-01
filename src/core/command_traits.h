@@ -17,7 +17,6 @@ struct CommandTrait {
 
 const CommandTrait* commandTrait(CommandType type);
 bool commandAllowedInScene(CommandType type);
-Capability requiredCapability(CommandType type);
 uint32_t requiredCapabilities(CommandType type);
 
 }  // namespace studio

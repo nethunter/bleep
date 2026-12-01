@@ -153,10 +153,11 @@ def parse_args() -> argparse.Namespace:
       "group-onoff-get",
       "group-onoff-on",
       "group-onoff-off",
-      "vendor-power-get",
+      # NOTE: 26 0E 00 00 00 00 00 00 00 00 0E was once misclassified as a
+      # read-only group power Get; it is actually a group power-on command and
+      # must never be used as polling.
       "vendor-power-on",
       "vendor-power-off",
-      "vendor-power-soak",
       "listen",
       "raw-unicast",
       "raw-group",
@@ -193,8 +194,8 @@ def main() -> None:
 
   if args.operation == "listen":
     packets = []
-  elif args.operation in ("soak", "vendor-power-soak"):
-    if args.operation == "soak" and not args.other_address:
+  elif args.operation == "soak":
+    if not args.other_address:
       raise RuntimeError("soak requires --other-address")
     if args.count < 1:
       raise RuntimeError(f"{args.operation} --count must be positive")
@@ -202,18 +203,13 @@ def main() -> None:
     packets = []
     for index in range(args.count):
       sequence = next_sequence(state)
-      if args.operation == "vendor-power-soak":
-        access = bytes.fromhex("260e00000000000000000e")
-        target_mesh_address = group_address
-        packet_name = "vendor-power-get-group"
-      else:
-        target_address = target_addresses[index % len(target_addresses)]
-        target = state.lights[target_address]
-        if target.mesh_address is None:
-          raise RuntimeError(f"missing mesh address for {target_address}")
-        access = bytes.fromhex("8201")
-        target_mesh_address = target.mesh_address
-        packet_name = f"onoff-get-node-0x{target.mesh_address:04x}"
+      target_address = target_addresses[index % len(target_addresses)]
+      target = state.lights[target_address]
+      if target.mesh_address is None:
+        raise RuntimeError(f"missing mesh address for {target_address}")
+      access = bytes.fromhex("8201")
+      target_mesh_address = target.mesh_address
+      packet_name = f"onoff-get-node-0x{target.mesh_address:04x}"
       pdu = encode_unsegmented_access_message(
         network_key=network_key,
         application_key=application_key,
@@ -343,7 +339,6 @@ def main() -> None:
           "onoff-off": bytes.fromhex("820200") + bytes([sequence & 0xFF]),
           "group-onoff-on": bytes.fromhex("820201") + bytes([sequence & 0xFF]),
           "group-onoff-off": bytes.fromhex("820200") + bytes([sequence & 0xFF]),
-          "vendor-power-get": bytes.fromhex("260e00000000000000000e"),
           "vendor-power-on": bytes.fromhex("268d00000000000000018c"),
           "vendor-power-off": bytes.fromhex("268c00000000000000008c"),
           "level-get": bytes.fromhex("8205"),
@@ -376,7 +371,7 @@ def main() -> None:
       address=args.proxy_address or args.address,
       delay_seconds=(
         args.interval
-        if args.operation in ("soak", "vendor-power-soak")
+        if args.operation == "soak"
         else 0.35
       ),
       listen_seconds=args.listen,

@@ -26,7 +26,6 @@ class FirmwareUpdatePolicy {
 
   bool immediateRequested() const { return immediateRequested_; }
   uint8_t failureCount() const { return failureCount_; }
-  uint32_t lastActivityMs() const { return lastActivityMs_; }
   ScheduleState scheduleState() const { return scheduleState_; }
 
  private:

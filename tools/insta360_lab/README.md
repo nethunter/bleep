@@ -7,7 +7,7 @@ Stop, and power-off notifications on `0xCE82`.
 
 The reusable design, CoreBluetooth callback lifecycle, validation sequence,
 privacy rules, and limits of macOS advertising are documented in
-[the desktop protocol harness guide](../../docs/protocols/desktop-protocol-harness.md).
+[the desktop protocol harness guide](../../docs/protocols/guides/desktop-protocol-harness.md).
 This directory is the concrete X5 reference, not a generic multi-device runner.
 
 macOS CoreBluetooth constructs the actual advertisement. Normal mode defaults
@@ -34,8 +34,8 @@ was not present over the air.
 Run from this directory with the repository virtual environment:
 
 ```sh
-/Users/nethunter/dev/bleep/.venv/bin/python -m unittest -v test_protocol.py
-/Users/nethunter/dev/bleep/.venv/bin/python remote.py \
+../../.venv/bin/python -m unittest -v test_protocol.py
+../../.venv/bin/python remote.py \
   --camera-name "X5 SERIAL" \
   --raw-all \
   --log /private/tmp/insta360-mac-lab.jsonl
@@ -51,7 +51,7 @@ For an automated destructive cycle, begin with the X5 on, in video mode, idle,
 with media available:
 
 ```sh
-/Users/nethunter/dev/bleep/.venv/bin/python remote.py \
+../../.venv/bin/python remote.py \
   --camera-name "X5 SERIAL" \
   --run-cycle \
   --record-seconds 5 \

@@ -125,12 +125,6 @@ void SharkClient::startScan() {
   beginScan();
 }
 
-void SharkClient::disconnectLink() {
-  studio::ble::bleCentral().disconnect(linkHandle_, true, 1500);
-  resetDeviceState();
-  state_.link = Link::Disconnected;
-}
-
 void SharkClient::forgetDevice() {
   haveTarget_ = false;
   targetAddr_[0] = '\0';

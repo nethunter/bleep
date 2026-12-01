@@ -4,8 +4,8 @@
 #include <cstdint>
 #include <functional>
 
-// C++ port of the iFootage Shark Nano II BLE protocol, derived from the
-// reverse-engineering project (docs/protocol.md, protocol.py, client.py).
+// C++ port of the iFootage Shark Nano II BLE protocol (see
+// docs/protocols/devices/ifootage-shark-nano-ii.md).
 //
 // Frame envelope: AA BB <body> <crc32_be(body)> BB AA
 //   body = <family> <code> <uint16 length_be> <data[length]>
@@ -52,7 +52,6 @@ constexpr int kRouteDirectionSlot = 2;  // 0x00 forward (A->), 0x01 reverse
 // keypoint starting at B. Within a tuple: byte2 = travel speed percent,
 // byte3 = hold seconds.
 constexpr size_t kTimingDataLen = 29;
-constexpr int kTimingTupleCount = 7;
 constexpr int kTimingSpeedOffset = 2;
 constexpr int kTimingHoldOffset = 3;
 

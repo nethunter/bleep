@@ -365,17 +365,6 @@ RegistryStatus DeviceManager::addHomeAssistantEntity(
   return RegistryStatus::Ok;
 }
 
-RegistryStatus DeviceManager::rebindHomeAssistantEntity(
-    InstanceId instanceId, HomeAssistantDomain domain, const char* entityId) {
-  if (isActive(instanceId)) {
-    deactivate(instanceId);
-  }
-  const RegistryStatus status =
-      configuration_.registry().configureHomeAssistant(instanceId, domain, entityId);
-  return status == RegistryStatus::Ok && !save() ? RegistryStatus::Invalid
-                                                  : status;
-}
-
 RegistryStatus DeviceManager::replaceHomeAssistantEntities(
     const HomeAssistantEntitySelection* selections, size_t count) {
   if ((count > 0 && selections == nullptr) || count > 4) {
@@ -585,17 +574,6 @@ CommandStatus DeviceManager::disconnect(InstanceId instanceId, bool confirmed) {
   }
   deactivate(instanceId);
   return CommandStatus::Succeeded;
-}
-
-CommandStatus DeviceManager::disconnectIdle(InstanceId instanceId) {
-  const ActiveSlot* slot = slotFor(instanceId);
-  if (slot == nullptr) {
-    return CommandStatus::Unavailable;
-  }
-  if (slot->owners != 0) {
-    return CommandStatus::Busy;
-  }
-  return disconnect(instanceId);
 }
 
 void DeviceManager::deactivate(InstanceId instanceId) {

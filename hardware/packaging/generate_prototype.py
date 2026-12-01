@@ -18,7 +18,7 @@ from reportlab.platypus import Paragraph
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = Path(__file__).with_name("bleep-packaging-prototype.pdf")
 LOGO = ROOT / "assets" / "logo.png"
-WIDE_LOGO = ROOT / "website" / "assets" / "logo-wide.png"
+WIDE_LOGO = ROOT / "assets" / "bleep_logo.png"
 
 INK = HexColor("#050708")
 PANEL = HexColor("#101618")

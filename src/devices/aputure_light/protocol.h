@@ -80,7 +80,6 @@ bool buildCctAccess(uint16_t kelvin, int16_t tintPermille,
                     uint8_t brightness, AccessPayload& output);
 bool buildRgbAccess(uint32_t rgb, uint8_t brightness,
                     AccessPayload& output);
-bool buildNodeResetAccess(AccessPayload& output);
 bool parseVendorPowerStatus(const uint8_t* access, size_t length,
                             VendorPowerStatus& output);
 bool parseCompositionVendorModel(const uint8_t* access, size_t length,

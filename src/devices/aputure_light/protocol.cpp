@@ -11,7 +11,6 @@ namespace {
 
 constexpr uint8_t kPowerOn[] = {0x26,0x8d,0,0,0,0,0,0,0,1,0x8c};
 constexpr uint8_t kPowerOff[] = {0x26,0x8c,0,0,0,0,0,0,0,0,0x8c};
-constexpr uint8_t kNodeReset[] = {0x26,0x9d,0,0,0,0,0,0,0,0,0x9d};
 
 bool containsIgnoreCase(const char* text, const char* token) {
   if (text == nullptr || token == nullptr || token[0] == '\0') return false;
@@ -252,12 +251,6 @@ bool matchConfigurationStatus(const uint8_t* access, size_t length,
     }
   }
   status = access[2];
-  return true;
-}
-
-bool buildNodeResetAccess(AccessPayload& output) {
-  std::memcpy(output.bytes, kNodeReset, kAccessPayloadSize);
-  output.length = kAccessPayloadSize;
   return true;
 }
 

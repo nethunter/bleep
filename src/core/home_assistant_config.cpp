@@ -64,9 +64,8 @@ ConfigLoadStatus HomeAssistantConfigStore::load(HomeAssistantConfig& config) {
   }
   config.wifiConfigured = config.wifiSsid[0] != '\0';
   config.homeAssistantConfigured = homeAssistantConfigured != 0;
-  if ((config.wifiConfigured && config.wifiSsid[0] == '\0') ||
-      (config.homeAssistantConfigured &&
-       (config.token[0] == '\0' || !validLocalHomeAssistantUrl(config.baseUrl)))) {
+  if (config.homeAssistantConfigured &&
+      (config.token[0] == '\0' || !validLocalHomeAssistantUrl(config.baseUrl))) {
     config = {};
     return ConfigLoadStatus::Corrupt;
   }
@@ -91,11 +90,6 @@ bool HomeAssistantConfigStore::save(const HomeAssistantConfig& config) {
   writer.u32(fnv1a(bytes, sizeof(bytes) - 4));
   return writer.valid() && writer.size() == sizeof(bytes) &&
          backend_.write(bytes, sizeof(bytes));
-}
-
-bool HomeAssistantConfigStore::clear() {
-  HomeAssistantConfig config;
-  return save(config);
 }
 
 }  // namespace studio

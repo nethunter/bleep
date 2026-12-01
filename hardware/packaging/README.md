@@ -17,11 +17,10 @@ book box.
 
 ## Generate the prototype
 
-From the repository root:
+From the repository root (requires Python 3 with `reportlab`):
 
 ```sh
-/Users/nethunter/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3 \
-  hardware/packaging/generate_prototype.py
+python3 hardware/packaging/generate_prototype.py
 ```
 
 This writes `hardware/packaging/bleep-packaging-prototype.pdf`. The PDF contains:
@@ -36,8 +35,7 @@ This writes `hardware/packaging/bleep-packaging-prototype.pdf`. The PDF contains
 Generate the two-up pocket guide separately:
 
 ```sh
-/Users/nethunter/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3 \
-  hardware/packaging/generate_pocket_guide.py
+python3 hardware/packaging/generate_pocket_guide.py
 ```
 
 This writes `hardware/packaging/bleep-pocket-guide-2up.pdf`, a two-page Tabloid PDF.

@@ -66,15 +66,11 @@ class DeviceManager {
                                         const char* entityId,
                                         const char* displayName,
                                         InstanceId& outId);
-  RegistryStatus rebindHomeAssistantEntity(InstanceId instanceId,
-                                           HomeAssistantDomain domain,
-                                           const char* entityId);
   RegistryStatus replaceHomeAssistantEntities(
       const HomeAssistantEntitySelection* selections, size_t count);
 
   bool acquire(InstanceId instanceId, ConnectionOwner owner);
   void release(InstanceId instanceId, ConnectionOwner owner);
-  CommandStatus disconnectIdle(InstanceId instanceId);
   CommandStatus disconnect(InstanceId instanceId, bool confirmed = false);
   void deactivateAll();
   bool enqueue(DeviceCommand command, uint32_t* assignedRequestId = nullptr);

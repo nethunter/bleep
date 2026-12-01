@@ -58,12 +58,12 @@ only after its fit, printability, and assembly behavior feel final.
 
 Dry-fit every component before soldering. The CrowPanel fits directly into the
 top shell; no adhesive is used. The CrowPanel's custom button is GPIO 1 and
-active low; the printed button transfers the case press to that control. In the
-current firmware, a short press triggers the current screen's primary action,
-including Start/Stop on a sequence run screen. A 700 ms hold navigates Back,
-cancels, or closes the current overlay; releasing after a handled hold does not
-also trigger the short-press action. The button has no power behavior—the
-hardware SPDT switch is the remote's sole power control.
+active low; the printed button transfers the case press to that control. In the current firmware, a short press triggers the current screen's primary
+action, including Start/Stop on a sequence run screen. A 700 ms hold navigates
+Back, cancels, or closes the current overlay, and continuing to 2 s unwinds to
+Home; releasing after a handled hold does not also trigger the short-press
+action. The button has no power behavior—the hardware SPDT switch is the
+remote's sole power control.
 
 Install the three heat-set inserts into the modeled bosses with a temperature-
 controlled soldering iron and a suitable insertion tip. Keep each insert
@@ -160,7 +160,8 @@ A build using this arrangement measured 4.0 V on the battery side and 3.7 V on
 the board side while the panel ran from battery. Before closing the enclosure,
 exercise representative BLE scanning and connection load while monitoring
 diode temperature and voltage drop. Disconnect immediately if the diode heats
-rapidly or the voltage becomes unstable. Retain the longer ADR-025
+rapidly or the voltage becomes unstable. Retain the longer
+[ADR-025](../docs/decisions.md#adr-025-battery-conscious-runtime-policy-does-not-replace-input-protection)
 battery-endurance gate.
 
 ## Firmware and pin details

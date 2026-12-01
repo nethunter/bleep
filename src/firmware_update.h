@@ -17,7 +17,6 @@ enum class Status : uint8_t {
   Verifying,
   RebootPending,
   Failed,
-  RecoveryAvailable,
 };
 
 struct Snapshot {

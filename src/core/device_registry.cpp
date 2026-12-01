@@ -211,23 +211,6 @@ RegistryStatus DeviceRegistry::setEnabled(InstanceId instanceId, bool enabled) {
   return RegistryStatus::Ok;
 }
 
-RegistryStatus DeviceRegistry::updatePairing(InstanceId instanceId, const char* address,
-                                             uint8_t addressType,
-                                             const char* advertisedName) {
-  DeviceRecord* record = find(instanceId);
-  if (record == nullptr) {
-    return RegistryStatus::NotFound;
-  }
-  if (address == nullptr || address[0] == '\0') {
-    return RegistryStatus::Invalid;
-  }
-  copyText(record->bleAddress, address);
-  copyText(record->bleName, advertisedName);
-  record->bleAddressType = addressType;
-  record->paired = true;
-  return RegistryStatus::Ok;
-}
-
 RegistryStatus DeviceRegistry::clearPairing(InstanceId instanceId) {
   DeviceRecord* record = find(instanceId);
   if (record == nullptr) {

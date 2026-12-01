@@ -1,49 +1,27 @@
 # Ble(e)p Documentation
 
-The name expands playfully to **Bluetooth Links Everything, Eventually,
-Probably**. Its serious descriptive expansion is **Bluetooth Low Energy
-Equipment Panel**.
-
-This directory is the durable source of truth for Ble(e)p as it evolves from an
-iFootage Shark Nano II remote into a compile-time configurable studio
-controller.
+**Ble(e)p** (**Bluetooth Low Energy Equipment Panel**; playfully *Bluetooth
+Links Everything, Eventually, Probably*) is open firmware for a touch-first
+studio equipment controller running on the ESP32-C3 CrowPanel 1.28-inch round
+display.
 
 ## Documents
 
-- [Owner's guide](manual/README.md) — maintainable Markdown source, reusable
-  PDF builder, illustrated creative workflows, full user-function reference,
-  compatibility matrix, and one advanced developer/builder section.
-- [Architecture](architecture.md) — system boundaries, driver model,
-  transports, runtime instances, groups, and UI structure.
-- [Implementation roadmap](implementation-roadmap.md) — ordered phases,
-  completion gates, and verification requirements.
-- [Device support](device-support.md) — target hardware, transports,
-  capabilities, protocol status, and future drivers.
-- [Protocol research](protocols/README.md) — evidence-backed protocol notes,
-  extracted command vectors, confidence labels, and capture-privacy policy.
-- [GitHub publishing](publishing.md) — repository and host-setting checks that
-  remain before the first public push.
-- [Scenes](scenes.md) — ordered action model, waits, generated Stop behavior,
-  execution journal, and failure handling.
-- [Multiple-Ble(e)p manufacturing](multi-bleep-manufacturing.md) — per-unit
-  identity, open setup APs, independent meshes, same-room coexistence, and
-  factory acceptance gates.
-- [Decisions](decisions.md) — accepted architectural decisions and their
-  rationale.
-- [Progress](progress.md) — current phase, completed work, measurements,
-  blockers, and the next safe task.
+- [Owner's guide](manual/README.md) — user-facing manual source, PDF builder, and visual-QA workflow.
+- [Architecture](architecture.md) — driver model, transports, runtime pool, UI shells, Portal, OTA, and persistence.
+- [Device support](device-support.md) — master compatibility matrix, pairing rules, open gates, and driver checklist.
+- [Protocol research](protocols/README.md) — wire specs (`devices/`), system protocols (`system/`), and RE guides (`guides/`).
+- [Scenes](scenes.md) — ordered Start/Stop sequence model, waits, ownership, and planned extensions.
+- [Decisions](decisions.md) — architectural decision record (`ADR-001`..`ADR-049`).
+- [Implementation roadmap](implementation-roadmap.md) — phase status table and remaining open work.
+- [Multi-Ble(e)p manufacturing](multi-bleep-manufacturing.md) — per-unit identity, coexistence, and factory QA gates.
+- [Release & publishing](publishing.md) — stable release checklist, signing keys, and CI/OTA invariants.
+- [Progress](progress.md) — current release status, latest build/test measurements, open gates, and recent sessions.
 
-## Update discipline
+## Maintenance Discipline
 
-Every implementation session should:
-
-1. Read this index, [Decisions](decisions.md), and [Progress](progress.md).
-2. Work on one roadmap phase or explicitly documented spike.
-3. Update affected documentation when behavior or architecture changes.
-4. Record build, flash, memory, and hardware results in
-   [Progress](progress.md).
-5. Mark a phase complete only when its completion gate passes.
-
-Protocol guesses must not be recorded as facts. Label unverified behavior as
-`Research`, `Hypothesis`, or `Blocked`, and link captures or authoritative
-documentation when available.
+Before implementing changes: read this index, [Decisions](decisions.md), and
+[Progress](progress.md). Work one tranche at a time, keep protocol docs under
+`docs/protocols/` synchronized with code, label unverified protocol behavior
+`Research`, `Hypothesis`, or `Blocked`, and keep `docs/progress.md` concise
+(live snapshot + rolling recent sessions; full history stays in Git).

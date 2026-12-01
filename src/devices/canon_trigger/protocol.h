@@ -13,7 +13,6 @@ constexpr const char* kControlCharacteristicUuid =
     "00050003-0000-1000-0000-d8492fffa821";
 
 constexpr uint8_t kPairingNamePrefix = 0x03;
-constexpr uint8_t kImmediateMode = 0x0c;
 constexpr uint8_t kMovieMode = 0x08;
 constexpr uint8_t kShutterButton = 0x80;
 constexpr uint8_t kRecordTriggerPress = kMovieMode | kShutterButton;

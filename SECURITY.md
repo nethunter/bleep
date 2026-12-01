@@ -1,28 +1,24 @@
-# Security policy
+# Security Policy
 
-Ble(e)p is pre-release firmware and does not yet publish supported release
-branches or security-update guarantees.
+Ble(e)p is active pre-1.0 firmware and does not yet publish long-term supported
+security branches.
 
-## Reporting a vulnerability
+## Reporting a Vulnerability
 
 Please do not open a public issue for a vulnerability, leaked pairing material,
-credential, or device identifier. Once the repository is hosted on GitHub, use
-the repository's private vulnerability reporting form under **Security → Report
-a vulnerability**. Include the affected revision, reproduction steps, impact,
-and any suggested mitigation.
+credential, or device identifier. Use GitHub's private **Security → Report a
+vulnerability** flow in `nethunter/bleep`, including the affected revision,
+reproduction steps, impact, and any suggested mitigation. If private reporting
+is unavailable, open a public issue asking a maintainer to establish a private
+channel without posting sensitive details.
 
-Until private reporting is enabled, do not attach sensitive material to the
-repository. Open a public issue asking a maintainer to establish a private
-contact channel without including vulnerability details.
+Areas requiring particular care:
 
-Areas that deserve particular care include:
+- BLE bonds, pairing identities, and Bluetooth Mesh keys (`AMSH` NVS store);
+- Wi-Fi credentials and Home Assistant long-lived access tokens (`ha_config`);
+- temporary open Portal AP (`Bleep-Setup-XXXXX`) and LAN HTTP endpoints;
+- signed OTA firmware manifests, ECDSA P-256 verification, and recovery journal handling;
+- malformed wireless frames and fixed-size queues.
 
-- BLE bonds and pairing identities;
-- future Bluetooth Mesh keys;
-- future Wi-Fi credentials and Canon CCAPI endpoints;
-- configuration import/export;
-- malformed wireless frames and fixed-size queues;
-- temporary Portal-mode access and timeout behavior.
-
-Please allow maintainers time to reproduce and fix the issue before public
-disclosure. The project will credit reporters unless they prefer anonymity.
+Please allow maintainers time to reproduce and fix an issue before public
+disclosure. Credit is given unless anonymity is requested.

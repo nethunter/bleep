@@ -65,7 +65,6 @@ void onPrimary(lv_event_t*) {
   const studio::DeviceRecord* record = studio::devices().find(instanceId);
   if (record == nullptr) return;
   switch (record->homeAssistantDomain) {
-    case studio::HomeAssistantDomain::Light:
     case studio::HomeAssistantDomain::Switch:
       enqueue(studio::CommandType::TurnOn);
       break;
@@ -85,6 +84,8 @@ void onPrimary(lv_event_t*) {
     case studio::HomeAssistantDomain::Script:
       enqueue(studio::CommandType::Activate);
       break;
+    case studio::HomeAssistantDomain::Light:
+      // Light entities are routed to light_control_ui in show().
     case studio::HomeAssistantDomain::None:
       break;
   }
@@ -132,9 +133,9 @@ void refresh() {
   const studio::DeviceRuntimeState runtime = studio::devices().runtimeState(instanceId);
   const auto* state = static_cast<const home_assistant::EntityState*>(
       studio::devices().specializedState(instanceId));
+  // Light entities use light_control_ui directly from show().
   const bool stateful = record != nullptr &&
-      (record->homeAssistantDomain == studio::HomeAssistantDomain::Light ||
-       record->homeAssistantDomain == studio::HomeAssistantDomain::Switch ||
+      (record->homeAssistantDomain == studio::HomeAssistantDomain::Switch ||
        record->homeAssistantDomain == studio::HomeAssistantDomain::InputBoolean);
   const bool toggleOnly = record != nullptr &&
       record->homeAssistantDomain == studio::HomeAssistantDomain::InputBoolean;

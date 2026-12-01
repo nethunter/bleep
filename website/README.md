@@ -129,51 +129,17 @@ firebase deploy --only hosting --project hml-studio
 
 A local preview or successful build is not a production deployment.
 
-### Equipment logos and phone-family presentation (2026-09-06)
+### Brand artwork sources
 
-`assets/brands/` contains locally hosted manufacturer artwork, displayed as
-CSS alpha masks in the site's ink color. Original letterforms and proportions
-are preserved. SVG view boxes are tightened to the artwork; Canon's separate
-“Global” header label is omitted. The iFootage PNG is unchanged. Logo use
-identifies equipment; it does not imply manufacturer endorsement.
+`assets/brands/` stores locally hosted manufacturer artwork rendered as ink-colored
+CSS alpha masks with original proportions preserved. Logo use identifies
+equipment and does not imply manufacturer endorsement.
 
 | File | Official source | Preparation |
 | --- | --- | --- |
-| `canon.svg` | <https://global.canon/01cmn/img/common/logo-sp.svg> | Extracted the five Canon wordmark paths; omitted separate Global text. |
-| `amaran.svg` | <https://amarancreators.com/> | Extracted the inline `amaran Logo` SVG from the header. |
-| `insta360.svg` | <https://res.insta360.com/static/1a22851807665e5431fd7f77b62a9102/Insta360_Primary%20logo%20-%20Black%26transparent%20-%20Online.pdf> | Converted official vector PDF using Poppler `pdftocairo -svg`; cropped view box to paths. |
-| `tascam.svg` | <https://tascam.com/wp-content/themes/tascam/assets/img/logo.svg> | Added/tightened the view box. |
-| `ifootage.png` | <https://www.ifootagegear.com/cdn/shop/files/cropped-ifootage-logo_2017_300x_c243c7f7-d24a-4d2c-9e1e-efef87ae692d.png?v=1613520184&width=600> | Original transparent PNG. |
-| `gopro.svg` | <https://gopro.com/en/us/> | Extracted the inline header-logo SVG. |
-
-Phones appear within the homepage Cameras category and alongside the camera
-rows in the compatibility matrix. iPhone, Samsung Galaxy, OnePlus, and
-Xiaomi/Redmi are named examples of the **existing
-experimental iOS/Android candidates** in `docs/device-support.md`, not newly
-supported devices or expanded verification. Pixel 9 retains its observed
-reconnect/shutter evidence; other Pixel models remain unverified. Manufacturer
-camera-setting links support only the volume-key convention, not Ble(e)p BLE
-pairing, reconnect, video behavior, or exact-model compatibility. Support
-classifications, firmware, and manual content are unchanged.
-
-### Modern web guidance review (2026-09-07)
-
-Applied the skill's accessibility and performance guides to the static site.
-The 3D preview reserves its complete layout before loading, defers its optional
-modules/geometry until near the viewport, and yields between large STL chunks.
-`scheduler.yield()` uses a small `setTimeout` fallback. Critical local heading
-and body fonts are preloaded. Button hit testing first rejects misses against
-the small button mesh before checking the detailed enclosure for occlusion.
-
-Skip links move keyboard focus to the main content. The canvas has a short
-accessible name, separately associated instructions, and a contrasting focus
-outline; Enter activates on keydown and Space on keyup. The compatibility table
-has a screen-reader caption. Existing no-JavaScript navigation, poster fallback,
-Save-Data behavior, and reduced-motion controls remain in place.
-
-Local Chrome checks measured a fixed 730 px phone preview before/after loading
-(previously 580 to 730 px), zero 3D requests outside the preload margin, and
-3.8 ms for a synthetic 60-event hover sample (previously 394.2 ms). These are
-local regression measurements, not real-user Core Web Vitals. Automated Axe
-checks and responsive layouts passed; manual screen-reader and physical-phone
-verification remain separate checks.
+| `canon.svg` | <https://global.canon/01cmn/img/common/logo-sp.svg> | Extracted five Canon wordmark paths; omitted Global text |
+| `amaran.svg` | <https://amarancreators.com/> | Extracted inline header SVG |
+| `insta360.svg` | <https://res.insta360.com/static/1a22851807665e5431fd7f77b62a9102/Insta360_Primary%20logo%20-%20Black%26transparent%20-%20Online.pdf> | Converted vector PDF via Poppler `pdftocairo -svg` |
+| `tascam.svg` | <https://tascam.com/wp-content/themes/tascam/assets/img/logo.svg> | Tightened view box |
+| `ifootage.png` | <https://www.ifootagegear.com/cdn/shop/files/cropped-ifootage-logo_2017_300x_c243c7f7-d24a-4d2c-9e1e-efef87ae692d.png?v=1613520184&width=600> | Original transparent PNG |
+| `gopro.svg` | <https://gopro.com/en/us/> | Extracted inline header SVG |

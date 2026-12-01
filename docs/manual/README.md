@@ -3,7 +3,7 @@
 The owner-facing source is [`manual.md`](manual.md). Typography, tables, page
 furniture, and PDF rendering live in [`build_manual.py`](build_manual.py), and
 images live in `assets/`. The stable output is
-`docs/manual/bleep-instruction-manual.pdf` at the repository root.
+`docs/manual/bleep-instruction-manual.pdf`.
 
 ## Before editing
 
