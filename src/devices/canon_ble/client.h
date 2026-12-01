@@ -27,6 +27,7 @@ class CanonBleClient : public studio::ble::BleCentralDelegate {
   void loop();
 
   const State& state() const { return state_; }
+  const char* protocolModelName() const { return modelName_; }
   bool connected() const {
     return state_.link == Link::Connected &&
            state_.phase == State::Phase::Ready;
@@ -92,8 +93,9 @@ class CanonBleClient : public studio::ble::BleCentralDelegate {
   void adoptResolvedIdentity();
   void considerScanCandidate(
       const studio::ble::Advertisement& advertisement, const char* name,
-      bool hasService, bool hasMfg);
-  int candidateScore(const char* name, bool hasService, bool hasMfg) const;
+      bool hasService, bool hasMfg, bool pairingMode);
+  int candidateScore(const char* name, bool hasService, bool hasMfg,
+                     bool pairingMode) const;
 
   NimBLEClient* client_ = nullptr;
   NimBLERemoteCharacteristic* pairingCommandChar_ = nullptr;
@@ -111,8 +113,6 @@ class CanonBleClient : public studio::ble::BleCentralDelegate {
   bool haveTarget_ = false;
   bool newHandshake_ = false;
   bool pairingChanged_ = false;
-  bool startRequested_ = false;
-  bool stopRequested_ = false;
   bool powerOffRequested_ = false;
   bool setupPending_ = false;
   bool bondRecoveryPending_ = false;
@@ -139,7 +139,10 @@ class CanonBleClient : public studio::ble::BleCentralDelegate {
   char scanCandidateName_[40] = "";
   bool scanCandidateHasService_ = false;
   bool scanCandidateHasMfg_ = false;
+  bool scanCandidatePairingMode_ = false;
   int scanCandidateScore_ = -1;
+  PostPairModelName postPairModel_;
+  char modelName_[40] = "";
 
   uint32_t setupAtMs_ = 0;
   uint32_t scanDwellUntilMs_ = 0;

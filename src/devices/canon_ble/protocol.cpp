@@ -111,6 +111,67 @@ bool isPostPairResponse(uint8_t command, const uint8_t* data, size_t len) {
   }
 }
 
+void resetPostPairModelName(PostPairModelName& model) {
+  std::memset(model.text, 0, sizeof(model.text));
+  model.len = 0;
+  model.complete = false;
+}
+
+bool appendPostPairModelName(PostPairModelName& model, uint8_t command,
+                             const uint8_t* data, size_t len) {
+  if (data == nullptr || len < 2 || !isPostPairResponse(command, data, len)) {
+    return false;
+  }
+  auto trimTrailingSpaces = [&model]() {
+    while (model.len > 0 && model.text[model.len - 1] == ' ') {
+      model.text[--model.len] = '\0';
+    }
+  };
+  if (command == 0x06) {
+    resetPostPairModelName(model);
+    for (size_t i = 1; i < len; ++i) {
+      const uint8_t ch = data[i];
+      if (ch == 0x00) {
+        model.complete = true;
+        break;
+      }
+      if (ch < 0x20 || ch > 0x7e) {
+        resetPostPairModelName(model);
+        return false;
+      }
+      if (model.len < sizeof(model.text) - 1) {
+        model.text[model.len++] = static_cast<char>(ch);
+      }
+    }
+    if (len < 20) {
+      model.complete = true;
+    }
+    model.text[model.len] = '\0';
+    if (model.complete) {
+      trimTrailingSpaces();
+    }
+    return model.len > 0;
+  }
+  if (command == 0x07) {
+    if (!model.complete) {
+      for (size_t i = 1; i < len; ++i) {
+        const uint8_t ch = data[i];
+        if (ch == 0x00 || ch < 0x20 || ch > 0x7e) {
+          break;
+        }
+        if (model.len < sizeof(model.text) - 1) {
+          model.text[model.len++] = static_cast<char>(ch);
+        }
+      }
+    }
+    model.complete = true;
+    model.text[model.len] = '\0';
+    trimTrailingSpaces();
+    return model.len > 0;
+  }
+  return false;
+}
+
 ModeEvent parseModeEvent(const uint8_t* data, size_t len) {
   if (data == nullptr || len != 1) {
     return ModeEvent::None;

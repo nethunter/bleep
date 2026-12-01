@@ -151,16 +151,31 @@ bool advertisesService(const Advertisement& advertisement, const char* uuid) {
   return false;
 }
 
-uint16_t manufacturerCompanyId(const Advertisement& advertisement) {
+bool manufacturerData(const Advertisement& advertisement, uint16_t& companyId,
+                      const uint8_t*& data, size_t& length) {
+  companyId = 0;
+  data = nullptr;
+  length = 0;
   size_t offset = 0;
   Field field;
   while (nextField(advertisement, offset, field)) {
     if (field.type == 0xff && field.length >= 2) {
-      return static_cast<uint16_t>(field.data[0]) |
-             (static_cast<uint16_t>(field.data[1]) << 8);
+      companyId = static_cast<uint16_t>(field.data[0]) |
+                  (static_cast<uint16_t>(field.data[1]) << 8);
+      data = field.data + 2;
+      length = field.length - 2;
+      return true;
     }
   }
-  return 0xffff;
+  return false;
+}
+
+uint16_t manufacturerCompanyId(const Advertisement& advertisement) {
+  uint16_t companyId = 0;
+  const uint8_t* data = nullptr;
+  size_t length = 0;
+  return manufacturerData(advertisement, companyId, data, length) ? companyId
+                                                                  : 0xffff;
 }
 
 bool meshProvisioningIdentity(const Advertisement& advertisement,

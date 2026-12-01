@@ -154,7 +154,7 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
     return advertiseRemoteIdentity(desired);
   }
 
-  bool startWake(const char* cameraName) {
+  bool startWake(const char* cameraName, insta360::RemoteProtocol protocol) {
     if (!initialized_ || shutdown_) return false;
     if (!insta360::buildWakeAdvertisementData(
             cameraName, wakeAdvertisementData_, wakeScanResponseData_)) {
@@ -166,9 +166,13 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
       ble::releasePeripheralAdvertising(this, millis());
       portENTER_CRITICAL(&stateMux_);
       advertisingMode_ = AdvertisingMode::Wake;
-      advertisedProtocol_ = insta360::RemoteProtocol::Gps;
+      advertisedProtocol_ = protocol;
       portEXIT_CRITICAL(&stateMux_);
       identitySliceDeadlineMs_ = 0;
+    } else {
+      portENTER_CRITICAL(&stateMux_);
+      advertisedProtocol_ = protocol;
+      portEXIT_CRITICAL(&stateMux_);
     }
     return maintainWake();
   }
@@ -311,9 +315,34 @@ class Insta360Driver::Runtime : public ble::BleCentralDelegate,
       if (name != nullptr) {
         std::memset(candidate->name, 0, sizeof(candidate->name));
         std::strncpy(candidate->name, name, sizeof(candidate->name) - 1);
+        candidate->name[sizeof(candidate->name) - 1] = '\0';
       }
     }
     portEXIT_CRITICAL(&stateMux_);
+  }
+
+  bool lookupCandidateNameBySerial(const char* serial, char* output,
+                                   size_t capacity) const {
+    if (serial == nullptr || std::strlen(serial) != 6 || output == nullptr ||
+        capacity == 0) {
+      return false;
+    }
+    bool found = false;
+    portENTER_CRITICAL(&stateMux_);
+    for (const Candidate& item : candidates_) {
+      if (item.name[0] == '\0' || !insta360::matchesCameraName(item.name)) {
+        continue;
+      }
+      const char* tail = std::strrchr(item.name, ' ');
+      if (tail != nullptr && std::strcmp(tail + 1, serial) == 0) {
+        std::strncpy(output, item.name, capacity - 1);
+        output[capacity - 1] = '\0';
+        found = true;
+        break;
+      }
+    }
+    portEXIT_CRITICAL(&stateMux_);
+    return found;
   }
 
   void onBleEvent(ble::LinkHandle, const ble::Event&) override {}
@@ -654,6 +683,11 @@ bool Insta360Driver::activate(const DeviceRecord& record) {
                                   : insta360::RemoteProtocol::Gps;
     session->state.goUltraExperimental =
         insta360::isGoUltra(session->state.deviceName);
+    char canonical[kDeviceNameCapacity] = "";
+    session->metadataRepairPending =
+        insta360::isGenericDisplayName(record.displayName) &&
+        insta360::canonicalDisplayName(record.bleName, canonical,
+                                       sizeof(canonical));
     session->state.link = insta360::State::Link::Scanning;
     if (session->paired) {
       runtime_->rememberCandidate(session->address, session->addressType,
@@ -750,6 +784,21 @@ void Insta360Driver::loop() {
         }
         output.println();
       }
+      if (!insta360::matchesCameraName(session->state.deviceName)) {
+        char serial[7] = "";
+        char resolvedName[kBleNameCapacity] = "";
+        if (insta360::decodeCameraSerial(event.data, event.length, serial) &&
+            runtime_->lookupCandidateNameBySerial(serial, resolvedName,
+                                                  sizeof(resolvedName))) {
+          std::strncpy(session->state.deviceName, resolvedName,
+                       sizeof(session->state.deviceName) - 1);
+          session->state.deviceName[sizeof(session->state.deviceName) - 1] =
+              '\0';
+          session->state.goUltraExperimental =
+              insta360::isGoUltra(session->state.deviceName);
+          session->pairingChanged = true;
+        }
+      }
       insta360::CaptureStatus status;
       if (!insta360::decodeCaptureStatus(event.data, event.length, status)) {
         continue;
@@ -837,14 +886,14 @@ void Insta360Driver::loop() {
 
     Session* session = nullptr;
     if (event.type == Runtime::EventType::Connected) {
-      session = sessionForAddress(event.address, event.protocol);
+      session = firstPoweringOn();
+      if (session != nullptr) {
+        diagnosticOutput().printf(
+            "insta360_wake event=peer_routed handle=%u reason=wake_owner\n",
+            event.handle);
+      }
       if (session == nullptr) {
-        session = firstPoweringOn();
-        if (session != nullptr) {
-          diagnosticOutput().printf(
-              "insta360_wake event=peer_routed handle=%u reason=wake_owner\n",
-              event.handle);
-        }
+        session = sessionForAddress(event.address, event.protocol);
       }
       if (session == nullptr) session = firstAwaiting(event.protocol);
       if (session == nullptr) continue;
@@ -920,9 +969,9 @@ void Insta360Driver::loop() {
     if (!session->syncConfirmed &&
         deadlineReached(now, session->syncDeadlineMs)) {
       diagnosticOutput().printf(
-          "insta360_sync event=timeout handle=%u subscription=%u ce81_writes=%u\n",
-          session->connHandle, session->subscriptionEnabled ? 1 : 0,
-          session->diagnosticWritesSeen);
+          "insta360_sync event=timeout handle=%u protocol=%s subscription=%u ce81_writes=%u\n",
+          session->connHandle, remoteProtocolName(session->state.protocol),
+          session->subscriptionEnabled ? 1 : 0, session->diagnosticWritesSeen);
       session->syncDeadlineMs = 0;
     }
     if (session->triggerRequested) {
@@ -958,7 +1007,8 @@ void Insta360Driver::loop() {
     }
     if (session->powerOnRequested) {
       session->powerOnRequested = false;
-      const bool ok = runtime_->startWake(session->state.deviceName);
+      const bool ok = runtime_->startWake(session->state.deviceName,
+                                          session->state.protocol);
       if (ok) {
         session->state.power = insta360::State::Power::PoweringOn;
         session->commandDeadlineMs = now + kWakeTimeoutMs;
@@ -1157,14 +1207,31 @@ bool Insta360Driver::cancelOnboarding(const DeviceRecord&) { return true; }
 
 bool Insta360Driver::consumePairingUpdate(InstanceId id, DeviceRecord& record) {
   Session* session = sessionFor(id);
-  if (session == nullptr || !session->pairingChanged) return false;
-  session->pairingChanged = false;
-  record.paired = session->paired;
-  record.bleAddressType = session->addressType;
-  std::strncpy(record.bleAddress, session->address,
-               sizeof(record.bleAddress) - 1);
-  std::strncpy(record.bleName, session->state.deviceName,
-               sizeof(record.bleName) - 1);
+  if (session == nullptr ||
+      (!session->pairingChanged && !session->metadataRepairPending)) {
+    return false;
+  }
+  if (session->pairingChanged) {
+    session->pairingChanged = false;
+    record.paired = session->paired;
+    record.bleAddressType = session->addressType;
+    std::strncpy(record.bleAddress, session->address,
+                 sizeof(record.bleAddress) - 1);
+    record.bleAddress[sizeof(record.bleAddress) - 1] = '\0';
+    std::strncpy(record.bleName, session->state.deviceName,
+                 sizeof(record.bleName) - 1);
+    record.bleName[sizeof(record.bleName) - 1] = '\0';
+  }
+  session->metadataRepairPending = false;
+  if (insta360::isGenericDisplayName(record.displayName)) {
+    char canonical[kDeviceNameCapacity] = "";
+    if (insta360::canonicalDisplayName(record.bleName, canonical,
+                                       sizeof(canonical))) {
+      std::strncpy(record.displayName, canonical,
+                   sizeof(record.displayName) - 1);
+      record.displayName[sizeof(record.displayName) - 1] = '\0';
+    }
+  }
   return true;
 }
 

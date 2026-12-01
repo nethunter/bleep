@@ -7,7 +7,7 @@ latest 5 session entries here; complete historical logs live in Git history.
 ## Current Baseline
 
 - **Firmware version:** `0.3.6` (`custom_firmware_version` in [platformio.ini](../platformio.ini))
-- **Git base:** `main` (high-stakes shoot hardening branch `feat/high-stakes-shoot-hardening` merged `--no-ff`)
+- **Git base:** `main` (high-stakes shoot hardening + `feat/protocol-dump-fixes` merged `--no-ff`)
 - **Target hardware:** CrowPanel 1.28" ESP32-C3 (`bleep` on `ota_0`, fixed `bleep_recovery` via `partitions/bleep_recovery.csv`)
 
 ## Latest Verified Build, Test & Memory Snapshot
@@ -16,10 +16,10 @@ latest 5 session entries here; complete historical logs live in Git history.
 | --- | --- | --- |
 | `platformio test -e native` | **PASSED (127/127)** | Protocol, mesh, registry, scene, Wi-Fi arbiter, BLE, BM8563 RTC, screen auto-off, reset diagnostics |
 | `platformio run -e ui_sim` + `.pio/build/ui_sim/program` | **PASSED** | Full 240x240 screenshot traversal; 64 KiB LVGL heap (`45,552 B` free, `31%` used, `12,730 B` peak) |
-| `tools/run_protocol_labs.py` | **PASSED (8/8)** | `gopro_lab` `5/5`, `insta360_lab` `3/3` |
+| `tools/run_protocol_labs.py` | **PASSED (10/10)** | `gopro_lab` `5/5`, `insta360_lab` `5/5` |
 | `scripts/test_firmware_update_tools.py` | **PASSED (7/7)** | Signed manifest, rollback, and layout checks |
 | `scripts/check_repository_artifacts.py` | **PASSED** | Zero forbidden artifacts or private host paths; manual PDFs unchanged |
-| `platformio run -e bleep` | **PASSED** | ESP32-C3 (`44.4%` RAM: `145,532 B` / `327,680 B`; `71.4%` flash: `2,104,600 B` / `2,949,120 B`) |
+| `platformio run -e bleep` | **PASSED** | ESP32-C3 (`44.4%` RAM: `145,532 B` / `327,680 B`; `71.4%` flash: `2,106,582 B` / `2,949,120 B`) |
 | `platformio run -e bleep_recovery` | **PASSED** | Compile-only check (`12.7%` RAM: `41,564 B`; `87.9%` flash: `922,016 B`) |
 | `platformio run -e bleep -t upload` | **Attempted** | Recorded in session summary below |
 
@@ -46,6 +46,12 @@ See [Device support](device-support.md) and each spec under `docs/protocols/devi
 - Exercise the high-stakes shoot hardening changes (multi-device parallel scenes, best-effort Stop, Cut Guard, tally ring/haptics, Portal Pre-Flight/Backup, BM8563 RTC, and I2C/TWDT resilience) on hardware, and run CI to verify `bleep_roboto` and isolated driver profiles.
 
 ## Recent Sessions
+
+### Insta360 & Canon Protocol Dump Alignment + Auto-Naming (`feat/protocol-dump-fixes`)
+
+- **Insta360 (`src/devices/insta360/`, `tools/insta360_lab/`, `docs/protocols/devices/insta360-remote.md`):** Validated variable TLV lengths (`data[5] == len - 6`) on GPS `10 80` frames, tightened `isDurationText()`, mapped `2C 02` photo countdown frames to `Photo::Starting`, passed `RemoteProtocol` into `startWake()`, prioritized `firstPoweringOn()` on reconnect, and added `0x07` serial decoding (`decodeCameraSerial`) + `canonicalDisplayName()` auto-naming while keeping `bleName` intact for ORBIT wake.
+- **Canon Smartphone BLE (`src/devices/canon_ble/`, `src/core/ble/ble_types.*`, `docs/protocols/devices/canon-smartphone-ble.md`):** Added `0x01A9` manufacturer-data open-pairing-mode priority scoring, two-chunk `0x06`/`0x07` ASCII model-name decoding (`PostPairModelName`) + auto-naming fallback (`canonicalDisplayName()`), `3000 ms` post-pair command deadline, and Write With Response matching Camera Connect while preserving shoot-hardening guards (`2000 ms` wake fallback and `!recordingConfirmed` power-off lock).
+- **Verification:** `native` (`127/127`), `run_protocol_labs.py` (`10/10`), `ui_sim` (`45,552 B` free LVGL heap), `test_firmware_update_tools.py` (`7/7`), `check_repository_artifacts.py`, and `bleep` (`145,532 B` RAM / `2,106,582 B` flash) all passed.
 
 ### High-Stakes Shoot Hardening (Waves 1 & 2)
 

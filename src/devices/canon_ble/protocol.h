@@ -41,6 +41,12 @@ struct CommandBytes {
   size_t len = 0;
 };
 
+struct PostPairModelName {
+  char text[40] = "";
+  size_t len = 0;
+  bool complete = false;
+};
+
 enum class PairingResponse : uint8_t {
   None,
   Confirmed,
@@ -70,6 +76,9 @@ CommandBytes buildRecordCommand(bool start);
 
 PairingResponse parsePairingResponse(const uint8_t* data, size_t len);
 bool isPostPairResponse(uint8_t command, const uint8_t* data, size_t len);
+void resetPostPairModelName(PostPairModelName& model);
+bool appendPostPairModelName(PostPairModelName& model, uint8_t command,
+                             const uint8_t* data, size_t len);
 ModeEvent parseModeEvent(const uint8_t* data, size_t len);
 RecordEvent parseRecordEvent(const uint8_t* data, size_t len);
 

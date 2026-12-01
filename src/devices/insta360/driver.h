@@ -25,6 +25,7 @@ class Insta360Driver : public DeviceDriver {
     uint16_t connHandle = 0xffff;
     bool paired = false;
     bool pairingChanged = false;
+    bool metadataRepairPending = false;
     enum class TriggerTarget : uint8_t { None, Start, Stop };
     bool triggerRequested = false;
     TriggerTarget triggerTarget = TriggerTarget::None;
