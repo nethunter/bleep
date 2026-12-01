@@ -1194,6 +1194,10 @@ void setup() {
   });
   wifi_configuration::service().begin();
   ui::init();
+  const char* bootNoticeText = pendingBootNotice();
+  if (bootNoticeText != nullptr && bootNoticeText[0] != '\0') {
+    ui::showBootNotice(bootNoticeText);
+  }
   // Paint Home before turning on the backlight or starting the updater's
   // boot grace period, eliminating any uninitialized GRAM flash.
   lv_timer_handler();

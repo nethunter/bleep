@@ -583,18 +583,8 @@ int main() {
   }
   ui::handleShortPress();
   pump(20);
-  // Wave 1 guards Shark short-press while motion is active; stop explicitly via
-  // command queue before continuing to keypoint screenshots.
   if (studio::simSharkState().runStateCode != shark::kRunStop) {
-    studio::DeviceCommand stopCmd;
-    stopCmd.instanceId = id;
-    stopCmd.type = studio::CommandType::SetRunState;
-    stopCmd.value0 = shark::kRunStop;
-    studio::devices().enqueue(stopCmd);
-    pump(20);
-  }
-  if (studio::simSharkState().runStateCode != shark::kRunStop) {
-    std::fprintf(stderr, "Could not stop Shark motion\n");
+    std::fprintf(stderr, "Hardware trigger did not stop Shark motion\n");
     return 1;
   }
   shark_ui::simShowKeypoints();

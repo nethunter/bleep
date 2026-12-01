@@ -1434,13 +1434,21 @@ void handleShortPress() {
   if (!gShark.connected()) {
     return;
   }
+  // Always permit physical short-press to trigger emergency STOP while the
+  // slider is moving (automated run or manual joystick/tracking motion).
+  if (joystickHeld || gShark.state().manualMotionActive) {
+    stopActiveMotion();
+    return;
+  }
+  const uint8_t runCode = gShark.state().runStateCode;
+  if (runCode == shark::kRunStart || runCode == 0x06 /* preview */) {
+    gShark.setRunState(shark::kRunStop);
+    return;
+  }
   if (modalOpen || setOverlayOpen) {
     return;
   }
   if (currentMain == 1) {
-    if (shark::isMotionActive(gShark.state()) || joystickHeld) {
-      return;  // guard short-press Run while slider is already moving
-    }
     advanceRunState();
     return;
   }

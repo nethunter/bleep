@@ -1784,14 +1784,25 @@ void buildAbout() {
 void refreshSystemInfo() {
   if (systemInfoLabel == nullptr) return;
   const studio::SystemInfo info = studio::systemInfo();
-  char text[220];
+  char nvsText[24];
+  if (info.nvsTotalEntries > 0) {
+    std::snprintf(nvsText, sizeof(nvsText), "%lu/%lu",
+                  static_cast<unsigned long>(info.nvsUsedEntries),
+                  static_cast<unsigned long>(info.nvsTotalEntries));
+  } else {
+    std::snprintf(nvsText, sizeof(nvsText), "--");
+  }
+  char text[280];
   std::snprintf(text, sizeof(text),
-                "%s\n%s\n\nHeap free   %lu\nLargest     %lu\nMinimum     %lu\nBLE groups  %u\nWi-Fi       %s",
+                "%s\n%s\nHeap free  %lu\nLargest    %lu\nMinimum    %lu\nBLE groups %u\nWi-Fi      %s\nReset      %s\nNVS        %s",
                 build_info::kHardware, build_info::kGitCommit,
                 static_cast<unsigned long>(info.freeHeap),
                 static_cast<unsigned long>(info.largestFreeBlock),
                 static_cast<unsigned long>(info.minimumFreeHeap),
-                static_cast<unsigned>(info.activeBleGroups), info.wifiState);
+                static_cast<unsigned>(info.activeBleGroups),
+                info.wifiState != nullptr ? info.wifiState : "Off",
+                info.resetReason != nullptr ? info.resetReason : "Unknown",
+                nvsText);
   studio_ui::setLabelTextIfChanged(systemInfoLabel, text);
 }
 
@@ -1799,9 +1810,10 @@ void buildSystemInfo() {
   settingsScreen("System info", onSettingsBack);
   systemInfoLabel = lv_label_create(scrSettings);
   lv_obj_set_width(systemInfoLabel, 174);
-  lv_obj_set_style_text_font(systemInfoLabel, UI_FONT_14, 0);
+  lv_obj_set_style_text_font(systemInfoLabel, UI_FONT_12, 0);
+  lv_obj_set_style_text_line_space(systemInfoLabel, 1, 0);
   lv_obj_set_style_text_color(systemInfoLabel, lv_color_hex(kColText), 0);
-  lv_obj_align(systemInfoLabel, LV_ALIGN_TOP_LEFT, 38, 66);
+  lv_obj_align(systemInfoLabel, LV_ALIGN_TOP_LEFT, 36, 56);
   refreshSystemInfo();
 }
 
