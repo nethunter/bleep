@@ -128,6 +128,9 @@ class AputureLightRuntime : public studio::ble::BleCentralDelegate,
   studio::InstanceId preferredGatewayInstance() const;
   bool gatewayRequiresZhiyunControl() const;
   bool currentProxySatisfiesActive() const;
+  bool registerProxyUser(studio::InstanceId instanceId);
+  void unregisterProxyUser(studio::InstanceId instanceId);
+  void switchGatewayTo(studio::InstanceId preferred);
   bool hasActiveUsers() const;
   bool isKnownGatewayAddress(const char* address) const;
   void returnToOnboardingPicker(const char* error = nullptr);

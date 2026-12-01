@@ -128,6 +128,7 @@ DeviceRuntimeState SharkDriver::runtimeState(InstanceId instanceId) const {
   }
   state.protocolReady = session_->client.protocolReady();
   state.commandFailed = clientState.lastCommandFailed;
+  state.motionActive = isMotionActive(instanceId);
   if (state.link != LinkState::Connected) {
     state.quality = StateQuality::Unknown;
   } else if (clientState.stateOptimistic) {

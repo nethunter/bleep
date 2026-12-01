@@ -16,6 +16,7 @@
 #include "core/device_manager.h"
 #include "core/scene_service.h"
 #include "core/system_info.h"
+#include "core/wifi_arbiter.h"
 #include "fonts/ui_fonts.h"
 #include "haptic_feedback.h"
 #include "firmware_update.h"
@@ -883,7 +884,10 @@ void setup() {
   // left ~33 KB free / 15 KB largest block).
   studio::scenes().setEarlyNetworkPolicy([]() {
 #if CONFIG_BLE_RUNTIME_ENABLED
-    if (studio::ble::bleCentral().activeCount() == 0) return false;
+    if (!studio::ble::bleCentral().begun() ||
+        !studio::ble::bleCentral().radioActive()) {
+      return false;
+    }
 #endif
     const studio::SystemInfo info = studio::systemInfo();
     return info.freeHeap >= 56000 && info.largestFreeBlock >= 40000;
@@ -907,7 +911,7 @@ void loop() {
 #if CONFIG_BLE_RUNTIME_ENABLED
   studio::ble::loopBleRuntime(now);
 #endif
-  studio::devices().loop();
+  studio::devices().loop(now);
   studio::scenes().loop(now);
   pollDebugSerial();
   pollDebugDeviceCommand();
@@ -919,6 +923,7 @@ void loop() {
       ui::showingHome());
   firmware_update::service().loop();
   wifi_configuration::service().loop();
+  studio::wifiArbiter().loop(now);
   const studio::LinkState link = currentLink();
   if (link != lastLink) {
     lastLink = link;

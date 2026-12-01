@@ -112,11 +112,11 @@ void HomeAssistantClient::setAuthInvalid() {}
 #include <HTTPClient.h>
 #include <WebSocketsClient.h>
 #include <WiFi.h>
-#include <esp_netif.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 
+#include "core/wifi_arbiter.h"
 #include "wifi_station_cache.h"
 
 namespace home_assistant {
@@ -197,12 +197,6 @@ bool parseEndpoint(const char* url, char* host, size_t hostCapacity,
   return true;
 }
 
-// Deferred station shutdown shared by every client instance (see
-// HomeAssistantClient::pumpShutdown).
-bool wifiShutdownPending = false;
-uint32_t wifiShutdownStartedMs = 0;
-constexpr uint32_t kWifiShutdownSettleMs = 250;
-constexpr uint32_t kWifiShutdownTimeoutMs = 2000;
 constexpr uint32_t kRestWorkerIdleExitMs = 3000;
 constexpr uint32_t kRestWorkerStackBytes = 4096;
 
@@ -297,16 +291,7 @@ void websocketEvent(WStype_t type, uint8_t* payload, size_t length) {
 HomeAssistantClient::~HomeAssistantClient() { disconnectRuntime(); }
 
 void HomeAssistantClient::pumpShutdown(uint32_t nowMs) {
-  if (!wifiShutdownPending ||
-      nowMs - wifiShutdownStartedMs < kWifiShutdownSettleMs) {
-    return;
-  }
-  if (WiFi.status() == WL_CONNECTED &&
-      nowMs - wifiShutdownStartedMs < kWifiShutdownTimeoutMs) {
-    return;
-  }
-  WiFi.mode(WIFI_OFF);
-  wifiShutdownPending = false;
+  studio::wifiArbiter().loop(nowMs);
 }
 
 HomeAssistantClient::Session* HomeAssistantClient::sessionFor(
@@ -371,30 +356,24 @@ void HomeAssistantClient::deactivate(studio::InstanceId instanceId) {
 }
 
 bool HomeAssistantClient::acquireWifi() {
-  // A shutdown that has not reached WIFI_OFF yet simply becomes a rejoin; the
-  // driver is still initialized, so no un-init/re-init cycle is paid.
-  wifiShutdownPending = false;
-  WiFi.persistent(false);
-  WiFi.setAutoReconnect(false);
-  WiFi.mode(WIFI_STA);
-  // Keep the retained HA socket responsive while allowing the station radio
-  // to enter modem sleep between access-point beacons.
-  WiFi.setSleep(true);
+  if (!studio::wifiArbiter().acquire(studio::WifiOwner::HomeAssistant,
+                                     studio::WifiModeRequest::Station)) {
+    return false;
+  }
+  // Reuse an existing STA association to the same SSID when another arbiter
+  // owner (for example Portal or OTA) is already connected.
+  if (WiFi.status() == WL_CONNECTED &&
+      std::strcmp(WiFi.SSID().c_str(), config_.wifiSsid) == 0) {
+    fastJoinAttempt_ = true;
+    return true;
+  }
   fastJoinAttempt_ =
       wifi_station_cache::begin(config_.wifiSsid, config_.wifiPassword);
   return true;
 }
 
 void HomeAssistantClient::releaseWifi() {
-  // Stop DHCP, drop the association, and let pumpShutdown() turn the radio
-  // off after a settle interval. Deinitializing immediately raced the tcpip
-  // task ("wifi:timeout when WiFi un-init"), leaked heap, and left the
-  // driver half-stopped.
-  esp_netif_t* station = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-  if (station != nullptr) esp_netif_dhcpc_stop(station);
-  WiFi.disconnect(false, false);
-  wifiShutdownPending = true;
-  wifiShutdownStartedMs = nowMs();
+  studio::wifiArbiter().release(studio::WifiOwner::HomeAssistant);
 }
 
 bool HomeAssistantClient::connectRuntime() {

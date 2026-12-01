@@ -211,6 +211,9 @@ studio::InstanceId AputureLightRuntime::preferredGatewayInstance() const {
   return studio::kInvalidInstanceId;
 }
 bool AputureLightRuntime::currentProxySatisfiesActive() const { return true; }
+bool AputureLightRuntime::registerProxyUser(studio::InstanceId) { return true; }
+void AputureLightRuntime::unregisterProxyUser(studio::InstanceId) {}
+void AputureLightRuntime::switchGatewayTo(studio::InstanceId) {}
 bool AputureLightRuntime::hasActiveUsers() const {
   return preferredGatewayInstance() != studio::kInvalidInstanceId;
 }
@@ -357,6 +360,10 @@ bool AputureLightRuntime::activate(const studio::DeviceRecord& record) {
     deactivate(record.instanceId);
     return false;
   }
+  if (node != nullptr && !registerProxyUser(record.instanceId)) {
+    deactivate(record.instanceId);
+    return false;
+  }
   session->state.phase = node == nullptr ? AputureLightState::Phase::Scanning
                                          : (node->configured ? AputureLightState::Phase::ConnectingProxy
                                                              : AputureLightState::Phase::PendingConfig);
@@ -393,13 +400,49 @@ bool AputureLightRuntime::activate(const studio::DeviceRecord& record) {
   return true;
 }
 
+bool AputureLightRuntime::registerProxyUser(studio::InstanceId instanceId) {
+  if (proxyTransport_ == nullptr) {
+    proxyTransport_ = new (std::nothrow) studio::mesh::ProxyTransport;
+  }
+  return proxyTransport_ != nullptr && proxyTransport_->acquire(instanceId);
+}
+
+void AputureLightRuntime::unregisterProxyUser(studio::InstanceId instanceId) {
+  if (proxyTransport_ == nullptr) return;
+  proxyTransport_->release(instanceId);
+  if (proxyTransport_->empty()) {
+    delete proxyTransport_;
+    proxyTransport_ = nullptr;
+  }
+}
+
+void AputureLightRuntime::switchGatewayTo(studio::InstanceId preferred) {
+  linkInstance_ = preferred;
+  provisioningLink_ = false;
+  connected_ = false;
+  connectedPeerIsZhiyun_ = false;
+  if (proxyTransport_ != nullptr) {
+    proxyTransport_->noteDisconnected(millis());
+  }
+  clearProxyTxQueue();
+  ++gatewayGeneration_;
+  studio::ble::bleCentral().disconnect(link_, false);
+  // BleCentral::disconnect() transitions non-Connected/non-Connecting links
+  // directly to Idle without emitting Disconnected; start the replacement
+  // gateway immediately so the link never strands in Idle.
+  if (studio::ble::bleCentral().phase(link_) == studio::ble::LinkPhase::Idle) {
+    beginLink(preferred, false);
+  }
+}
+
 studio::InstanceId AputureLightRuntime::preferredGatewayInstance() const {
   // A Zhiyun proxy exposes both standard Mesh Proxy and the local FEE9
   // control service needed by every Zhiyun session. Prefer it whenever one of
-  // those logical members is active; an Aputure proxy cannot satisfy FEE9.
+  // those logical members is active and reachable; fall back to an Aputure
+  // proxy after cooldown or the 7 s wait window so Aputure lights never wedge.
   if (proxyTransport_ != nullptr) {
-    const studio::InstanceId preferred =
-        proxyTransport_->preferred(studio::mesh::repository().data());
+    const studio::InstanceId preferred = proxyTransport_->preferred(
+        studio::mesh::repository().data(), millis());
     if (preferred != studio::kInvalidInstanceId) return preferred;
   }
   for (const Session& session : sessions_) {
@@ -411,12 +454,17 @@ studio::InstanceId AputureLightRuntime::preferredGatewayInstance() const {
 }
 
 bool AputureLightRuntime::gatewayRequiresZhiyunControl() const {
-  return proxyTransport_ != nullptr && proxyTransport_->requiresZhiyunService(
-                                           studio::mesh::repository().data());
+  return proxyTransport_ != nullptr &&
+         proxyTransport_->requiresZhiyunService(
+             studio::mesh::repository().data(), millis());
 }
 
 bool AputureLightRuntime::currentProxySatisfiesActive() const {
   if (!connected_ || provisioningLink_) return false;
+  if (proxyTransport_ != nullptr) {
+    return proxyTransport_->connectedSatisfies(
+        studio::mesh::repository().data(), millis());
+  }
   if (gatewayRequiresZhiyunControl()) return connectedPeerIsZhiyun_;
   return true;
 }
@@ -434,22 +482,13 @@ bool AputureLightRuntime::acquireGateway(const studio::DeviceRecord& record) {
       findNode(studio::mesh::repository().data(), record.instanceId) == nullptr) {
     return false;
   }
-  if (proxyTransport_ == nullptr) {
-    proxyTransport_ = new (std::nothrow) studio::mesh::ProxyTransport;
-  }
-  if (proxyTransport_ == nullptr) return false;
-  const bool alreadyRegistered = proxyTransport_->contains(record.instanceId);
-  if (!proxyTransport_->acquire(record.instanceId)) return false;
+  const bool alreadyRegistered =
+      proxyTransport_ != nullptr && proxyTransport_->contains(record.instanceId);
+  if (!registerProxyUser(record.instanceId)) return false;
   const studio::InstanceId preferred = preferredGatewayInstance();
   if (link_ == studio::ble::kInvalidLinkHandle) {
     if (beginLink(preferred, false)) return true;
-    if (!alreadyRegistered) {
-      proxyTransport_->release(record.instanceId);
-      if (proxyTransport_->empty()) {
-        delete proxyTransport_;
-        proxyTransport_ = nullptr;
-      }
-    }
+    if (!alreadyRegistered) unregisterProxyUser(record.instanceId);
     return false;
   }
   if (currentProxySatisfiesActive()) {
@@ -457,13 +496,7 @@ bool AputureLightRuntime::acquireGateway(const studio::DeviceRecord& record) {
     return true;
   }
   if (linkInstance_ != preferred) {
-    linkInstance_ = preferred;
-    provisioningLink_ = false;
-    connected_ = false;
-    connectedPeerIsZhiyun_ = false;
-    clearProxyTxQueue();
-    ++gatewayGeneration_;
-    studio::ble::bleCentral().disconnect(link_, false);
+    switchGatewayTo(preferred);
   } else if (!connected_) {
     beginLink(preferred, false);
   }
@@ -471,13 +504,7 @@ bool AputureLightRuntime::acquireGateway(const studio::DeviceRecord& record) {
 }
 
 void AputureLightRuntime::releaseGateway(studio::InstanceId instanceId) {
-  if (proxyTransport_ != nullptr) {
-    proxyTransport_->release(instanceId);
-    if (proxyTransport_->empty()) {
-      delete proxyTransport_;
-      proxyTransport_ = nullptr;
-    }
-  }
+  unregisterProxyUser(instanceId);
   if (!hasActiveUsers() && link_ != studio::ble::kInvalidLinkHandle) {
     studio::ble::bleCentral().release(link_);
     link_ = studio::ble::kInvalidLinkHandle;
@@ -494,13 +521,10 @@ void AputureLightRuntime::releaseGateway(studio::InstanceId instanceId) {
   }
   const studio::InstanceId preferred = preferredGatewayInstance();
   if (preferred != studio::kInvalidInstanceId && preferred != linkInstance_) {
-    linkInstance_ = preferred;
-    if (!currentProxySatisfiesActive()) {
-      connected_ = false;
-      connectedPeerIsZhiyun_ = false;
-      clearProxyTxQueue();
-      ++gatewayGeneration_;
-      studio::ble::bleCentral().disconnect(link_, false);
+    if (currentProxySatisfiesActive()) {
+      linkInstance_ = preferred;
+    } else {
+      switchGatewayTo(preferred);
     }
   }
 }
@@ -514,6 +538,7 @@ void* AputureLightRuntime::gatewayClient() const {
 void AputureLightRuntime::deactivate(studio::InstanceId id) {
   if (id == linkInstance_) rollbackPendingProvision();
   if (Session* session = sessionFor(id)) *session = Session{};
+  unregisterProxyUser(id);
   if (!hasActiveUsers() && link_ != studio::ble::kInvalidLinkHandle) {
     provisioner_.cancel();
     studio::ble::bleCentral().release(link_);
@@ -527,13 +552,10 @@ void AputureLightRuntime::deactivate(studio::InstanceId id) {
   } else if (id == linkInstance_) {
     const studio::InstanceId preferred = preferredGatewayInstance();
     if (preferred != studio::kInvalidInstanceId) {
-      linkInstance_ = preferred;
-      if (!currentProxySatisfiesActive()) {
-        connected_ = false;
-        connectedPeerIsZhiyun_ = false;
-        clearProxyTxQueue();
-        ++gatewayGeneration_;
-        studio::ble::bleCentral().disconnect(link_, false);
+      if (currentProxySatisfiesActive()) {
+        linkInstance_ = preferred;
+      } else {
+        switchGatewayTo(preferred);
       }
     }
   }
@@ -554,7 +576,11 @@ bool AputureLightRuntime::beginLink(studio::InstanceId id, bool provisioning) {
   }
   linkInstance_ = id;
   provisioningLink_ = provisioning;
-  if (provisioning) candidates_.clear();
+  if (provisioning) {
+    candidates_.clear();
+  } else if (proxyTransport_ != nullptr) {
+    proxyTransport_->noteConnectAttemptStarted(millis());
+  }
   activeRuntime = this;
   const NodeRecord* node = findNode(studio::mesh::repository().data(), id);
   if (!provisioning && node != nullptr && node->bleAddress[0] != '\0') {
@@ -721,6 +747,9 @@ bool AputureLightRuntime::rollbackPendingProvision() {
   if (!studio::mesh::repository().replace(*provisioningSnapshot_)) return false;
   delete provisioningSnapshot_;
   provisioningSnapshot_ = nullptr;
+  if (findNode(studio::mesh::repository().data(), linkInstance_) == nullptr) {
+    unregisterProxyUser(linkInstance_);
+  }
   if (Session* session = sessionFor(linkInstance_)) session->pairingDirty = false;
   return true;
 }
@@ -778,6 +807,9 @@ void AputureLightRuntime::onBleEvent(studio::ble::LinkHandle link,
   } else if (event.type == studio::ble::EventType::Disconnected) {
     connected_ = false;
     connectedPeerIsZhiyun_ = false;
+    if (!provisioningLink_ && proxyTransport_ != nullptr) {
+      proxyTransport_->noteDisconnected(millis());
+    }
     clearProxyTxQueue();
     dataIn_ = nullptr;
     configAwaitingStatus_ = false;
@@ -833,6 +865,15 @@ void AputureLightRuntime::onBleEvent(studio::ble::LinkHandle link,
       }
       studio::ble::bleCentral().requestScan(link_, true);
       return;
+    }
+    if (proxyTransport_ != nullptr) {
+      proxyTransport_->noteNodeUnavailable(linkInstance_, millis());
+      const studio::InstanceId preferred = preferredGatewayInstance();
+      if (preferred != studio::kInvalidInstanceId &&
+          preferred != linkInstance_) {
+        beginLink(preferred, false);
+        return;
+      }
     }
     if (Session* session = sessionFor(linkInstance_)) {
       session->state.phase = AputureLightState::Phase::Scanning;
@@ -906,6 +947,11 @@ bool AputureLightRuntime::setupProxy() {
         connectedPeerIsZhiyun_ = true;
       }
     }
+    if (proxyTransport_ != nullptr) {
+      proxyTransport_->noteConnected(peerAddr.c_str(), connectedPeerIsZhiyun_,
+                                     millis());
+      proxyTransport_->clearNodeCooldown(linkInstance_);
+    }
   }
   ++gatewayGeneration_;
   const StoreData& diagnosticMesh = studio::mesh::repository().data();
@@ -959,6 +1005,16 @@ void AputureLightRuntime::loop() {
     processNotification(notification);
   }
   pumpProxyTx(now);
+  if (!connected_ && !provisioningLink_ && provisioningSnapshot_ == nullptr &&
+      link_ != studio::ble::kInvalidLinkHandle && proxyTransport_ != nullptr) {
+    const studio::InstanceId preferred = preferredGatewayInstance();
+    const bool linkIdle =
+        studio::ble::bleCentral().phase(link_) == studio::ble::LinkPhase::Idle;
+    if (preferred != studio::kInvalidInstanceId &&
+        (preferred != linkInstance_ || linkIdle)) {
+      beginLink(preferred, false);
+    }
+  }
   if (provisioningLink_ && provisioningDeadlineMs_ != 0 &&
       static_cast<int32_t>(now - provisioningDeadlineMs_) >= 0) {
     APUTURE_LIGHT_LOG.printf(
@@ -1298,6 +1354,10 @@ bool AputureLightRuntime::completeProvisioning() {
   }
   delete provisioningSnapshot_;
   provisioningSnapshot_ = snapshot;
+  registerProxyUser(session->instanceId);
+  if (proxyTransport_ != nullptr) {
+    proxyTransport_->noteDisconnected(millis());
+  }
   session->state.phase = AputureLightState::Phase::PendingConfig;
   provisioningLink_ = false;
   provisioningDeadlineMs_ = 0;
