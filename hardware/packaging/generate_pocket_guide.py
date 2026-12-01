@@ -93,11 +93,11 @@ PANELS = {
             "<b>Canon Trigger</b> sends one movie toggle; recording state is "
             "unknown. <b>Canon Smart</b>, <b>GoPro</b>, and <b>DJI Osmo</b> "
             "offer explicit Start/Stop with device feedback on supported paths.<br/><br/>"
-            "<b>Insta360</b> offers Start or Stop only when its reported mode and "
-            "state allow it. <b>Phone Camera</b> sends Volume Up as a shutter and "
-            "cannot confirm capture.<br/><br/>"
-            "When Ble(e)p says <b>Sent</b>, <b>Optimistic</b>, or <b>Unknown</b>, "
-            "look at the camera before sending another toggle."
+            "<b>Insta360</b> (GPS and Mini Remote) offers Start or Stop when "
+            "mode and state allow it. Press <b>TURN ON</b> or the Action Button "
+            "to wake off/asleep wakeable cameras without recording.<br/><br/>"
+            "<b>Phone Camera</b> sends Volume Up and cannot confirm capture. "
+            "Look at the camera when state says <b>Sent</b> or <b>Unknown</b>."
         ),
     },
     5: {
@@ -118,13 +118,14 @@ PANELS = {
         "kicker": "05 / SCENES",
         "title": "Build repeatable workflows.",
         "body": (
-            "Open <b>Scenes &gt; Add sequence</b>. Add Start actions and Wait "
-            "steps in order. New waits begin at 200 ms; tune them for your gear.<br/><br/>"
-            "Review the generated Stop list, or choose <b>Customize Stop</b> for "
-            "an independent list. Save, open the scene, and wait until every "
-            "target is <b>Ready</b>.<br/><br/>"
-            "Press Start, watch step progress, then use Stop for cleanup. If Start "
-            "fails partway through, Stop remains available.<br/><br/>"
+            "Open <b>Scenes &gt; Add sequence</b>. New light looks start from "
+            "their last device-screen look. Review generated Stop or choose "
+            "<b>Customize Stop</b>.<br/><br/>"
+            "Open the scene and wait for <b>Ready</b> (or tap <b>Arm</b> while "
+            "connecting). Rolling shows a red tally bezel, take timer, and "
+            "green chip + corner REC dot (pulsing red = error/drop).<br/><br/>"
+            "Use <b>Stop</b> (double-tap/hold with <b>Cut Guard</b>) for "
+            "best-effort cleanup even if a target dropped.<br/><br/>"
             "<font color='#FF7A32'><b>UNFOLD FULLY - THEN TURN OVER</b></font>"
         ),
     },
@@ -134,11 +135,12 @@ PANELS = {
         "body": (
             "Open <b>Portal</b>. Join the matching <b>Bleep-Setup-XXXXX</b> "
             "network or scan the panel QR, then use the address shown.<br/><br/>"
-            "Portal pauses normal device control and exists only while its screen "
-            "is open. Use <b>Finish &amp; Exit</b> when done.<br/><br/>"
-            "For Home Assistant, add trusted studio Wi-Fi, enter the local server "
-            "URL and a long-lived token, then select up to four supported entities. "
-            "The setup AP is open and Portal traffic is not encrypted."
+            "Use Portal for <b>Pre-Flight</b> checks and redacted JSON "
+            "<b>Backup/Import</b>. Portal pauses device control and closes on "
+            "<b>Finish &amp; Exit</b>.<br/><br/>"
+            "For Home Assistant, join trusted studio Wi-Fi, enter server URL "
+            "and token, and pick up to four entities. Setup AP traffic is "
+            "unencrypted."
         ),
     },
     8: {
@@ -186,11 +188,12 @@ PANELS = {
         "kicker": "10 / SETTINGS + RESET",
         "title": "Know what Factory Reset removes.",
         "body": (
-            "Open the Home cog for version information, Wi-Fi, signed firmware "
-            "updates, haptics, diagnostics, and Factory Reset.<br/><br/>"
-            "Factory Reset requires a three-second hold. It removes saved devices "
-            "and pairings, scenes, Wi-Fi, Home Assistant links, light setup, and "
-            "preferences, then restarts Ble(e)p. It does not remove the installed software.<br/><br/>"
+            "Open the Home cog for version info, Wi-Fi, signed updates (with "
+            "<b>Auto Update</b> toggle), haptics, <b>Cut Guard</b>, opt-in "
+            "<b>Screen Auto-Off</b>, System Info, and Factory Reset.<br/><br/>"
+            "Factory Reset requires a three-second hold. It removes saved "
+            "devices, pairings, scenes, Wi-Fi, Home Assistant links, and "
+            "preferences, then restarts Ble(e)p (firmware stays installed).<br/><br/>"
             "Use the full owner's guide for exact-model compatibility, pairing "
             "steps, limitations, assembly, and repair information."
         ),
