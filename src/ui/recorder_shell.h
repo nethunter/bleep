@@ -17,12 +17,18 @@ struct Options {
   bool enableUnknownControls = false;
 };
 
+enum class ActionStyle : uint8_t {
+  Standard,
+  PowerOn,
+};
+
 struct View {
   const char* title = "";
   const char* status = "";
   const char* detail = "";
   const char* actionLabel = "WAITING";
   uint32_t actionColor = 0xE53935;
+  ActionStyle actionStyle = ActionStyle::Standard;
   bool actionEnabled = false;
   bool showUnknownControls = false;
   bool powerEnabled = false;

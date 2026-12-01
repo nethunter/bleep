@@ -112,6 +112,7 @@ void refresh() {
       view.detail = "PRESS TO TURN ON";
       view.actionLabel = "TURN ON";
       view.actionColor = kReady;
+      view.actionStyle = recorder_shell::ActionStyle::PowerOn;
       view.actionEnabled = true;
     } else if (runtime.link == studio::LinkState::Scanning) {
       if (state != nullptr && state->claimedPeerVisible) {

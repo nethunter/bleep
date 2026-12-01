@@ -21,6 +21,8 @@ constexpr uint32_t kAlert = 0xFF2D2D;
 constexpr uint32_t kWarn = 0xF2B84B;
 constexpr uint32_t kWarnAction = 0xC67A18;
 constexpr uint32_t kReady = 0x2E7D5B;
+constexpr uint32_t kPowerRing = 0x35C7F2;
+constexpr uint32_t kPowerFill = 0x132A3A;
 constexpr uint32_t kText = 0xF3F4F6;
 constexpr uint32_t kMuted = 0x8A94A6;
 
@@ -33,6 +35,7 @@ lv_obj_t* detailLabel = nullptr;
 lv_obj_t* powerButton = nullptr;
 lv_obj_t* actionRing = nullptr;
 lv_obj_t* actionButton = nullptr;
+lv_obj_t* actionIcon = nullptr;
 lv_obj_t* actionLabel = nullptr;
 lv_obj_t* timerLabel = nullptr;
 lv_obj_t* unknownControls = nullptr;
@@ -43,6 +46,7 @@ bool powerFeature = false;
 bool unknownFeature = false;
 TallyState activeTally = TallyState::Off;
 bool cutArmedState = false;
+bool powerActionVisual = false;
 bool actionHolding = false;
 bool actionHoldTriggered = false;
 uint32_t actionHoldStartedMs = 0;
@@ -70,14 +74,43 @@ void showUnknownControls(bool show) {
   }
 }
 
-void setAction(const char* label, uint32_t color, bool enabled) {
+void setAction(const char* label, uint32_t color, bool enabled,
+               ActionStyle style) {
   showUnknownControls(false);
+  const bool powerStyle = !cutArmedState && style == ActionStyle::PowerOn;
+  powerActionVisual = powerStyle;
   const char* shownLabel = cutArmedState ? "CUT?" : label;
-  const uint32_t shownColor = cutArmedState ? kWarnAction : color;
+  const uint32_t ringColor =
+      cutArmedState ? kWarnAction : (powerStyle ? kPowerRing : color);
+  const uint32_t fillColor =
+      !enabled ? kPanel
+               : (cutArmedState ? kWarnAction
+                                : (powerStyle ? kPowerFill : color));
   studio_ui::setLabelTextIfChanged(actionLabel, shownLabel);
-  lv_obj_set_style_border_color(actionRing, lv_color_hex(shownColor), 0);
-  lv_obj_set_style_bg_color(actionButton,
-                            lv_color_hex(enabled ? shownColor : kPanel), 0);
+  lv_obj_set_style_border_color(actionRing, lv_color_hex(ringColor), 0);
+  lv_obj_set_style_bg_color(actionButton, lv_color_hex(fillColor), 0);
+#if defined(UI_FONT_ROBOTO)
+  const bool showPowerIcon = false;
+#else
+  const bool showPowerIcon = powerStyle;
+#endif
+  if (actionIcon != nullptr) {
+    if (showPowerIcon) {
+      lv_obj_clear_flag(actionIcon, LV_OBJ_FLAG_HIDDEN);
+    } else {
+      lv_obj_add_flag(actionIcon, LV_OBJ_FLAG_HIDDEN);
+    }
+  }
+  lv_obj_set_style_text_font(actionLabel,
+                             showPowerIcon ? UI_FONT_14 : UI_FONT_16, 0);
+  if (showPowerIcon) {
+    lv_obj_align(actionLabel, LV_ALIGN_CENTER, 0, 16);
+  } else if (timerLabel != nullptr &&
+             !lv_obj_has_flag(timerLabel, LV_OBJ_FLAG_HIDDEN)) {
+    lv_obj_align(actionLabel, LV_ALIGN_CENTER, 0, -11);
+  } else {
+    lv_obj_center(actionLabel);
+  }
   if (enabled) {
     lv_obj_clear_state(actionButton, LV_STATE_DISABLED);
   } else {
@@ -203,6 +236,7 @@ void clearPointers() {
   powerButton = nullptr;
   actionRing = nullptr;
   actionButton = nullptr;
+  actionIcon = nullptr;
   actionLabel = nullptr;
   timerLabel = nullptr;
   unknownControls = nullptr;
@@ -212,6 +246,7 @@ void clearPointers() {
   unknownFeature = false;
   activeTally = TallyState::Off;
   cutArmedState = false;
+  powerActionVisual = false;
   actionHolding = false;
   actionHoldTriggered = false;
   callbacks = {};
@@ -238,6 +273,7 @@ void build(const Options& options, const Callbacks& nextCallbacks) {
   unknownFeature = options.enableUnknownControls;
   activeTally = TallyState::Off;
   cutArmedState = false;
+  powerActionVisual = false;
   actionHolding = false;
   actionHoldTriggered = false;
 
@@ -291,6 +327,13 @@ void build(const Options& options, const Callbacks& nextCallbacks) {
                       nullptr);
   lv_obj_add_event_cb(actionButton, onActionReleased, LV_EVENT_PRESS_LOST,
                       nullptr);
+
+  actionIcon = lv_label_create(actionButton);
+  lv_label_set_text(actionIcon, LV_SYMBOL_POWER);
+  lv_obj_set_style_text_font(actionIcon, UI_FONT_20, 0);
+  lv_obj_set_style_text_color(actionIcon, lv_color_hex(kPowerRing), 0);
+  lv_obj_align(actionIcon, LV_ALIGN_CENTER, 0, -14);
+  lv_obj_add_flag(actionIcon, LV_OBJ_FLAG_HIDDEN);
 
   actionLabel = lv_label_create(actionButton);
   lv_obj_set_style_text_align(actionLabel, LV_TEXT_ALIGN_CENTER, 0);
@@ -400,7 +443,7 @@ void apply(const View& view) {
     return;
   }
   setAction(view.actionLabel != nullptr ? view.actionLabel : "WAITING",
-            view.actionColor, view.actionEnabled);
+            view.actionColor, view.actionEnabled, view.actionStyle);
 }
 
 void setTally(TallyState state, bool showTimer, uint32_t elapsedSec,
@@ -447,7 +490,9 @@ void setTally(TallyState state, bool showTimer, uint32_t elapsedSec,
       lv_obj_align(actionLabel, LV_ALIGN_CENTER, 0, -11);
     } else {
       lv_obj_add_flag(timerLabel, LV_OBJ_FLAG_HIDDEN);
-      lv_obj_center(actionLabel);
+      if (!powerActionVisual) {
+        lv_obj_center(actionLabel);
+      }
     }
   }
 }

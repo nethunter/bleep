@@ -99,6 +99,7 @@ void refresh() {
                                             : "PRESS TO TURN ON";
     view.actionLabel = state->powerCommandFailed ? "RETRY" : "TURN ON";
     view.actionColor = kReady;
+    view.actionStyle = recorder_shell::ActionStyle::PowerOn;
     view.actionEnabled = wakeable;
     view.powerEnabled = wakeable;
     recorder_shell::apply(view);
@@ -129,6 +130,8 @@ void refresh() {
     view.detail = wakeable ? "PRESS TO TURN ON" : "PAIR CAMERA REMOTE";
     view.actionLabel = wakeable ? "TURN ON" : "WAITING";
     view.actionColor = wakeable ? kReady : kAccent;
+    view.actionStyle = wakeable ? recorder_shell::ActionStyle::PowerOn
+                                : recorder_shell::ActionStyle::Standard;
     view.actionEnabled = wakeable;
     view.powerEnabled = wakeable;
     recorder_shell::apply(view);

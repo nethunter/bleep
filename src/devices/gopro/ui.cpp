@@ -74,6 +74,7 @@ void refresh() {
     view.detail = "PRESS TO TURN ON";
     view.actionLabel = "TURN ON";
     view.actionColor = kReady;
+    view.actionStyle = recorder_shell::ActionStyle::PowerOn;
     view.actionEnabled = true;
     view.powerEnabled = true;
   } else if (state != nullptr &&
@@ -82,6 +83,7 @@ void refresh() {
     view.detail = "PRESS TO RECONNECT";
     view.actionLabel = "TURN ON";
     view.actionColor = kReady;
+    view.actionStyle = recorder_shell::ActionStyle::PowerOn;
     view.actionEnabled = true;
     view.powerEnabled = true;
   } else if (state != nullptr &&
