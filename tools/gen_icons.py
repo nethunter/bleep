@@ -18,10 +18,34 @@ HEADER = """\
 """
 
 
+def _pixels(image: Image.Image):
+  getter = getattr(image, "get_flattened_data", image.getdata)
+  return list(getter())
+
+
+def has_alpha_transparency(image: Image.Image) -> bool:
+  """Return True when the source already carries meaningful alpha transparency."""
+  if image.mode not in ("RGBA", "LA", "PA") and "transparency" not in image.info:
+    return False
+  alpha_min, _alpha_max = image.convert("RGBA").getchannel("A").getextrema()
+  return alpha_min < 255
+
+
+def clean_native_alpha(image: Image.Image, alpha_floor: int = 8) -> Image.Image:
+  """Preserve authored RGBA alpha while zeroing near-zero alpha noise."""
+  rgba = image.convert("RGBA")
+  out = [
+      (0, 0, 0, 0) if a <= alpha_floor else (r, g, b, a)
+      for r, g, b, a in _pixels(rgba)
+  ]
+  rgba.putdata(out)
+  return rgba
+
+
 def chroma_to_rgba(image: Image.Image) -> Image.Image:
   """Key near-black / near-white backgrounds to transparency."""
   rgba = image.convert("RGBA")
-  pixels = list(rgba.getdata())
+  pixels = _pixels(rgba)
   w, h = rgba.size
 
   def sample(x: int, y: int):
@@ -54,9 +78,11 @@ def chroma_to_rgba(image: Image.Image) -> Image.Image:
   return rgba
 
 
-def autocrop(image: Image.Image, pad: int = 2) -> Image.Image:
-  alpha = image.split()[-1]
-  bbox = alpha.getbbox()
+def autocrop(image: Image.Image, pad: int = 2, alpha_threshold: int = 16) -> Image.Image:
+  alpha = image.getchannel("A")
+  bbox = alpha.point(lambda a: 255 if a >= alpha_threshold else 0).getbbox()
+  if bbox is None:
+    bbox = alpha.getbbox()
   if bbox is None:
     return image
   left, top, right, bottom = bbox
@@ -78,7 +104,7 @@ def rgb565(r: int, g: int, b: int) -> int:
 
 def encode_true_color_alpha(image: Image.Image, swap: bool) -> bytes:
   data = bytearray()
-  for r, g, b, a in image.getdata():
+  for r, g, b, a in _pixels(image):
     color = rgb565(r, g, b)
     if swap:
       color = ((color & 0xFF) << 8) | (color >> 8)
@@ -124,9 +150,19 @@ def emit_array(name: str, size: int, data_swap0: bytes, data_swap1: bytes) -> st
 
 
 def to_image(path: Path, size: int) -> Image.Image:
-  image = chroma_to_rgba(Image.open(path))
+  raw = Image.open(path)
+  if has_alpha_transparency(raw):
+    image = clean_native_alpha(raw)
+  else:
+    image = chroma_to_rgba(raw)
   image = autocrop(image, pad=8)
-  return image.resize((size, size), Image.Resampling.LANCZOS)
+  resized = image.resize((size, size), Image.Resampling.LANCZOS)
+  cleaned = [
+      (0, 0, 0, 0) if a == 0 else (r, g, b, a)
+      for r, g, b, a in _pixels(resized)
+  ]
+  resized.putdata(cleaned)
+  return resized
 
 
 def main() -> None:
