@@ -1,1 +1,87 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="480" height="800" viewBox="0 0 480 800"><defs><linearGradient id="body" x2="1" y2=".4"><stop stop-color="#d9d7ce"/><stop offset=".45" stop-color="#faf8ee"/><stop offset="1" stop-color="#c4c2b9"/></linearGradient><linearGradient id="glass" x2="1" y2="1"><stop stop-color="#424341"/><stop offset=".5" stop-color="#161918"/><stop offset="1" stop-color="#262a26"/></linearGradient><filter id="shadow" x="-100%" y="-50%" width="300%" height="200%"><feGaussianBlur stdDeviation="20"/></filter></defs><ellipse cx="256" cy="715" rx="105" ry="22" opacity=".18" filter="url(#shadow)"/><g transform="translate(70 60) rotate(12 170 330)"><rect x="37" y="15" width="270" height="660" rx="135" fill="#81817a"/><rect x="22" y="0" width="270" height="660" rx="135" fill="url(#body)" stroke="#e5e1d7" stroke-width="3"/><rect x="284" y="105" width="15" height="39" rx="6" fill="#ed663b"/><circle cx="157" cy="135" r="106" fill="#101311" stroke="#a6a69d" stroke-width="3"/><circle cx="157" cy="135" r="93" fill="url(#glass)"/><text x="157" y="97" fill="#e9e9df" font-family="sans-serif" font-size="13" text-anchor="middle" letter-spacing="2">STUDIO / 01</text><text x="157" y="142" fill="#f5f4e7" font-family="sans-serif" font-size="26" text-anchor="middle" font-weight="bold">Ready.</text><rect x="109" y="159" width="96" height="33" rx="17" fill="#dff27d"/><text x="157" y="181" fill="#20271b" font-family="sans-serif" font-size="13" text-anchor="middle">▶ START</text><g fill="#252723" stroke="#a1a097" stroke-width="3"><circle cx="76" cy="292" r="10"/><circle cx="238" cy="292" r="10"/><circle cx="157" cy="596" r="10"/></g><g fill="none" stroke="#080a08" stroke-width="3"><path d="M71 292h10m-5-5v10M233 292h10m-5-5v10M152 596h10m-5-5v10"/></g></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="800" viewBox="0 0 480 800">
+  <defs>
+    <linearGradient id="body" x2="1" y2=".4">
+      <stop stop-color="#d9d7ce"/>
+      <stop offset=".45" stop-color="#faf8ee"/>
+      <stop offset="1" stop-color="#c4c2b9"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#fff" stop-opacity=".1"/>
+      <stop offset=".45" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".04"/>
+    </linearGradient>
+    <clipPath id="screen-clip">
+      <circle cx="157" cy="135" r="93"/>
+    </clipPath>
+    <filter id="shadow" x="-100%" y="-50%" width="300%" height="200%">
+      <feGaussianBlur stdDeviation="20"/>
+    </filter>
+  </defs>
+  <ellipse cx="256" cy="715" rx="105" ry="22" opacity=".18" filter="url(#shadow)"/>
+  <g transform="translate(70 60) rotate(12 170 330)">
+    <rect x="37" y="15" width="270" height="660" rx="135" fill="#81817a"/>
+    <rect x="22" y="0" width="270" height="660" rx="135" fill="url(#body)" stroke="#e5e1d7" stroke-width="3"/>
+    <rect x="284" y="105" width="15" height="39" rx="6" fill="#ed663b"/>
+    <circle cx="157" cy="135" r="106" fill="#101311" stroke="#a6a69d" stroke-width="3"/>
+    <circle cx="157" cy="135" r="93" fill="#05070a"/>
+    <g clip-path="url(#screen-clip)" font-family="system-ui, -apple-system, sans-serif">
+      <!-- Header -->
+      <rect x="97" y="54" width="24" height="21" rx="6" fill="#12161d"/>
+      <path d="M111.5 60.5 107 64.5l4.5 4" fill="none" stroke="#f3f4f6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="157" y="69" fill="#f3f4f6" font-size="11.5" font-weight="600" text-anchor="middle">HML Studio</text>
+      <rect x="193" y="54" width="24" height="21" rx="6" fill="#12161d"/>
+      <g transform="translate(205 64.5)" fill="#f3f4f6">
+        <circle r="3.4" fill="none" stroke="#f3f4f6" stroke-width="2.1"/>
+        <path d="M-1-5.8h2l.4 1.5h-2.8Zm-1 11.6h2l.4-1.5h-2.8ZM-5.8-1v2l1.5.4v-2.8Zm11.6-1v2l-1.5.4v-2.8Z"/>
+        <path d="M-1-5.8h2l.4 1.5h-2.8Zm-1 11.6h2l.4-1.5h-2.8ZM-5.8-1v2l1.5.4v-2.8Zm11.6-1v2l-1.5.4v-2.8Z" transform="rotate(45)"/>
+      </g>
+
+      <!-- Left chip: Audio Recorder -->
+      <circle cx="121" cy="103" r="15.5" fill="#0c1318" stroke="#2ed48e" stroke-width="2.2"/>
+      <g transform="translate(121 103.5)">
+        <path d="M-4.5-8.5-7-12M4.5-8.5 7-12" stroke="#d49e3e" stroke-width="2" stroke-linecap="round"/>
+        <rect x="-7.5" y="-8" width="15" height="17" rx="4" fill="#3b9a72"/>
+        <rect x="-5" y="-5.5" width="10" height="6.5" rx="2" fill="#f3cf63"/>
+        <circle cx="0" cy="4.8" r="2.6" fill="#d79b35"/>
+        <circle cx="-4.5" cy="4.8" r="1" fill="#f06848"/>
+        <circle cx="4.5" cy="4.8" r="1" fill="#f06848"/>
+      </g>
+      <text x="121" y="130" fill="#8a94a6" font-size="9.5" text-anchor="middle">Recorder A</text>
+
+      <!-- Right chip: Camera -->
+      <circle cx="193" cy="103" r="15.5" fill="#0c1318" stroke="#2ed48e" stroke-width="2.2"/>
+      <g transform="translate(193 104)">
+        <rect x="-4" y="-8.5" width="7" height="3" rx="1.2" fill="#f05a42"/>
+        <rect x="-9" y="-6.5" width="18" height="13" rx="3.2" fill="#f05a42"/>
+        <path d="M-9-6.5h5.5v13H-9a3.2 3.2 0 0 1 0-13Z" fill="#22b5e8"/>
+        <circle cx="1.5" cy="0" r="5" fill="#131b26" stroke="#85d7f5" stroke-width="1.3"/>
+        <circle cx="1.5" cy="0" r="2.2" fill="#3a8bd8"/>
+      </g>
+      <text x="193" y="130" fill="#8a94a6" font-size="9.5" text-anchor="middle">EOS R6...</text>
+
+      <!-- Start / Stop buttons -->
+      <rect x="98" y="142" width="56" height="25" rx="6" fill="#32e296"/>
+      <text x="126" y="158.5" fill="#f8fffc" font-size="10.5" font-weight="600" text-anchor="middle">Start</text>
+      <rect x="160" y="142" width="56" height="25" rx="6" fill="#9a6064"/>
+      <text x="188" y="158.5" fill="#cbb7b8" font-size="10.5" font-weight="600" text-anchor="middle">Stop</text>
+
+      <!-- Status -->
+      <text x="157" y="182" fill="#2ed48e" font-size="10.5" font-weight="600" text-anchor="middle">Ready</text>
+
+      <!-- Done pill -->
+      <rect x="124" y="195" width="66" height="21" rx="6" fill="#12161d"/>
+      <text x="157" y="209.5" fill="#f3f4f6" font-size="10" text-anchor="middle">Done</text>
+
+      <!-- Subtle glass reflection -->
+      <path d="M64 42h186L64 228Z" fill="url(#sheen)"/>
+    </g>
+    <g fill="#252723" stroke="#a1a097" stroke-width="3">
+      <circle cx="76" cy="292" r="10"/>
+      <circle cx="238" cy="292" r="10"/>
+      <circle cx="157" cy="596" r="10"/>
+    </g>
+    <g fill="none" stroke="#080a08" stroke-width="3">
+      <path d="M71 292h10m-5-5v10M233 292h10m-5-5v10M152 596h10m-5-5v10"/>
+    </g>
+  </g>
+</svg>

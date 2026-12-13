@@ -85,7 +85,7 @@ export async function mountProduct(wrap) {
       powerPreference: "low-power",
     });
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
-    renderer.setClearColor(0x000000, 0);
+    renderer.setClearColor(0x0b0e13, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.2;
@@ -185,7 +185,7 @@ export async function mountProduct(wrap) {
     socketMouth.rotation.y = -Math.PI / 2;
     addMesh(new THREE.BoxGeometry(0.18, 6.2, 0.5), charcoal, -18.02, 0, -4.18);
     const texture = await new THREE.TextureLoader().loadAsync(
-      new URL("./assets/ui-sequence.png", import.meta.url).href,
+      new URL("./assets/ui-sequence.png?v=20261212-6", import.meta.url).href,
     );
     texture.colorSpace = THREE.SRGBColorSpace;
     resources.add(texture);
@@ -219,7 +219,7 @@ export async function mountProduct(wrap) {
     const key = new THREE.DirectionalLight(0xfff9ee, 4);
     key.position.set(-70, 90, 130);
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0xffffff, 2.5);
+    const rim = new THREE.DirectionalLight(0xf4efe6, 2.5);
     rim.position.set(90, 20, -30);
     scene.add(rim);
     const fill = new THREE.DirectionalLight(0xf5a172, 0.7);
@@ -431,7 +431,10 @@ export async function mountProduct(wrap) {
     const intersection = new IntersectionObserver((entries) => {
       visible = entries[0].isIntersecting;
       syncTour();
-      if (visible) requestDraw();
+      if (visible) {
+        resize();
+        requestDraw();
+      }
     });
     intersection.observe(wrap);
     document.addEventListener("visibilitychange", () => {
@@ -480,7 +483,7 @@ export async function mountProduct(wrap) {
     // Keep the static screen if the optional tour or its captures are unavailable.
     try {
       const { createScreenTour } = await import(
-        "./screen-tour.js?v=20260906-3"
+        "./screen-tour.js?v=20261212-6"
       );
       let tourTexture;
       screenTour = await createScreenTour(() => {

@@ -5,14 +5,14 @@ const CHAPTERS = [
     detail: "Cue the whole take",
     before: "sequence-ready",
     after: "sequence-running",
-    tap: [80, 140],
+    tap: [79, 145],
   },
   {
     name: "Lighting",
     detail: "Find your color",
     before: "light-cct",
     after: "light-rgb",
-    tap: [152, 85],
+    tap: [153, 86],
   },
   {
     name: "Cameras",
@@ -26,6 +26,7 @@ const CHAPTERS = [
     detail: "Keep sound rolling",
     before: "audio-ready",
     after: "audio-recording",
+    tap: [120, 167],
   },
   {
     name: "Motion",
@@ -45,7 +46,7 @@ function loadImage(name) {
     const image = new Image();
     image.onload = () => resolve(image);
     image.onerror = () => reject(new Error(`Screen unavailable: ${name}`));
-    image.src = new URL(`./assets/screens/${name}.png`, import.meta.url).href;
+    image.src = new URL(`./assets/screens/${name}.png?v=20261212-6`, import.meta.url).href;
   });
 }
 
@@ -102,7 +103,7 @@ export async function createScreenTour(onFrame) {
   const paint = () => {
     const chapter = chapters[index];
     ctx.globalAlpha = 1;
-    ctx.fillStyle = "#03080a";
+    ctx.fillStyle = "#0b0e13";
     ctx.fillRect(0, 0, 240, 240);
     ctx.drawImage(
       elapsed < CHANGE_AT ? chapter.beforeImage : chapter.afterImage,
@@ -135,12 +136,12 @@ export async function createScreenTour(onFrame) {
       const [x, y] = chapter.tap;
       ctx.beginPath();
       ctx.arc(x, y, 7 + progress * 17, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(255,255,255,${1 - progress})`;
+      ctx.strokeStyle = `rgba(244,239,230,${1 - progress})`;
       ctx.lineWidth = 2.5;
       ctx.stroke();
       ctx.beginPath();
       ctx.arc(x, y, 4, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(255,255,255,${Math.sin(progress * Math.PI) * 0.75})`;
+      ctx.fillStyle = `rgba(244,239,230,${Math.sin(progress * Math.PI) * 0.75})`;
       ctx.fill();
     }
     onFrame();

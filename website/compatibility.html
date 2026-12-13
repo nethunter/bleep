@@ -7,20 +7,34 @@
       name="description"
       content="Ble(e)p device compatibility matrix with exact implementation status, hardware evidence, capabilities, and open verification gates."
     />
-    <meta name="theme-color" content="#f4f1e8" />
-    <meta property="og:title" content="Ble(e)p — Device compatibility matrix" />
+    <meta name="theme-color" content="#0b0e13" />
+    <meta property="og:title" content="Ble(e)p - Device compatibility matrix" />
     <meta
       property="og:description"
       content="See what is current, verified in bounded scope, experimental, or still research before you build."
     />
     <meta
       property="og:image"
-      content="https://bleep.hml.tech/assets/og-card.png"
+      content="https://bleep.hml.tech/assets/og-card.png?v=20261201-1"
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://bleep.hml.tech/compatibility" />
-    <title>Device compatibility — Ble(e)p</title>
-    <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+    <title>Device compatibility - Ble(e)p</title>
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="64x64"
+      href="assets/favicon.png?v=20261212-4"
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="assets/favicon.svg?v=20261212-4"
+    />
+    <link
+      rel="apple-touch-icon"
+      href="assets/apple-touch-icon.png?v=20261212-4"
+    />
     <link
       rel="preload"
       href="assets/fonts/archivo-black-400.woff2"
@@ -36,16 +50,49 @@
       crossorigin
     />
     <link rel="stylesheet" href="assets/fonts/fonts.css?v=20260906-1" />
-    <link rel="stylesheet" href="styles.css?v=20260907-1" />
-    <script src="script.js?v=20260907-1" defer></script>
+    <link rel="stylesheet" href="subpages.css?v=20261212-4" />
+    <script src="subpages.js?v=20261212-4" defer></script>
   </head>
   <body class="compatibility-page">
+    <div class="subpage-backdrop" aria-hidden="true">
+      <img
+        class="subpage-layer subpage-layer-scene"
+        src="assets/layers/s4-scene-3840.webp?v=20261212-4"
+        alt=""
+        width="3840"
+        height="2160"
+        data-subpage-layer="scene"
+      />
+      <img
+        class="subpage-layer subpage-layer-mid"
+        src="assets/layers/s4-mid-3840.webp?v=20261212-4"
+        alt=""
+        width="3840"
+        height="2160"
+        data-subpage-layer="mid"
+      />
+      <img
+        class="subpage-layer subpage-layer-near"
+        src="assets/layers/s4-near-3840.webp?v=20261212-4"
+        alt=""
+        width="3840"
+        height="2160"
+        data-subpage-layer="near"
+      />
+      <div class="subpage-scrim"></div>
+    </div>
+
     <a class="skip-link" href="#main">Skip to compatibility matrix</a>
 
-    <header class="site-header is-scrolled" data-header>
+    <header class="site-header" data-header>
       <a class="brand" href="index.html" aria-label="Ble(e)p home"
-        >ble<span>(e)</span>p<span class="brand-period">.</span></a
-      >
+        ><img
+          class="brand-logo"
+          src="assets/brand/bleep-logo.webp?v=20261212-4"
+          alt="Ble(e)p"
+          width="98"
+          height="30"
+      /></a>
       <button
         class="nav-toggle"
         type="button"
@@ -53,25 +100,29 @@
         aria-controls="site-nav"
         data-nav-toggle
       >
-        Menu <span aria-hidden="true">+</span>
+        Menu +
       </button>
-      <nav class="site-nav" id="site-nav" data-nav>
-        <a href="index.html#experience">The experience</a>
-        <a href="index.html#details">The little details</a>
+      <nav
+        class="site-nav"
+        id="site-nav"
+        data-nav
+        aria-label="Primary navigation"
+      >
+        <a href="index.html">Home</a>
+        <a href="index.html#live-demo">Live Demo</a>
         <a href="compatibility.html" aria-current="page">Compatibility</a>
-        <a href="index.html#get-bleep">Build it</a>
         <a class="nav-cta" href="https://github.com/nethunter/bleep"
           >GitHub <span aria-hidden="true">↗</span></a
         >
       </nav>
     </header>
 
-    <main id="main" tabindex="-1">
+    <main class="subpage-main" id="main" tabindex="-1">
       <section class="compat-hero">
-        <div class="compat-scan" aria-hidden="true"></div>
         <div class="compat-intro reveal">
           <p class="eyebrow">
-            <span class="live-dot"></span> Device compatibility / model by model
+            <span class="live-dot" aria-hidden="true"></span> Device
+            compatibility / model by model
           </p>
           <h1>Compatibility,<br /><em>without the asterisk.</em></h1>
           <p>
@@ -96,8 +147,8 @@
         </div>
       </section>
 
-      <section class="evidence-key section" aria-labelledby="evidence-title">
-        <div class="section-label reveal"><span>01</span> Read the signal</div>
+      <section class="compat-section" aria-labelledby="evidence-title">
+        <p class="section-kicker reveal">Read the signal</p>
         <div class="evidence-heading reveal">
           <h2 id="evidence-title">
             Four labels.<br />Four different promises.
@@ -107,50 +158,239 @@
             silently becomes a claim about every model in that family.
           </p>
         </div>
-        <dl class="evidence-legend reveal">
+        <dl class="evidence-legend reveal" data-delay="1">
           <div>
-            <dt><i class="status-dot status-current"></i>Supported</dt>
+            <dt><i class="status-dot status-current" aria-hidden="true"></i>Supported</dt>
             <dd>
               An operator-approved working path on the exact named model; stated
               limitations can still apply.
             </dd>
           </div>
           <div>
-            <dt><i class="status-dot status-verified"></i>Verified bounded</dt>
+            <dt>
+              <i class="status-dot status-verified" aria-hidden="true"></i>Verified
+              bounded
+            </dt>
             <dd>
               The named behavior was observed on the exact named hardware, with
               remaining gates stated.
             </dd>
           </div>
           <div>
-            <dt><i class="status-dot status-experimental"></i>Experimental</dt>
+            <dt>
+              <i class="status-dot status-experimental" aria-hidden="true"></i
+              >Experimental
+            </dt>
             <dd>
               Code exists, but model coverage or real-hardware validation is
               incomplete.
             </dd>
           </div>
           <div>
-            <dt><i class="status-dot status-research"></i>Research / later</dt>
+            <dt>
+              <i class="status-dot status-research" aria-hidden="true"></i>Research /
+              later
+            </dt>
             <dd>No generally usable saved-device path is claimed yet.</dd>
           </div>
         </dl>
       </section>
 
-      <section class="matrix-section" aria-labelledby="matrix-title">
-        <div class="matrix-heading section reveal">
+      <section class="compat-section" aria-labelledby="matrix-title">
+        <p class="section-kicker">Device matrix</p>
+        <div class="matrix-heading">
           <div>
-            <div class="section-label"><span>02</span> Device matrix</div>
             <h2 id="matrix-title">
-              Exact names.<br /><em>Honest boundaries.</em>
+              Exact names.<br /><em>Stated boundaries.</em>
             </h2>
           </div>
           <p>
-            Snapshot: 12 August 2026. The repository documentation remains the
-            source of truth as firmware and hardware evidence evolve.
+            Snapshot: 1 December 2026 (firmware 0.4.0). The repository
+            documentation remains the source of truth as firmware and hardware
+            evidence evolve.
           </p>
         </div>
 
-        <div class="matrix-wrap reveal">
+        <div
+          class="matrix-toolbar"
+          data-compat-filters
+          hidden
+          role="region"
+          aria-label="Filter device compatibility matrix"
+        >
+          <div class="toolbar-top">
+            <div class="filter-search-wrap">
+              <input
+                class="filter-search"
+                type="search"
+                data-filter-search
+                placeholder="Search brand, model, or protocol..."
+                aria-label="Search compatible gear"
+              />
+            </div>
+            <p class="filter-count" data-filter-count aria-live="polite">
+              Showing 24 of 24 entries
+            </p>
+          </div>
+          <div class="filter-groups">
+            <div
+              class="filter-group"
+              role="group"
+              aria-label="Filter by category"
+            >
+              <span class="filter-group-label">Gear</span>
+              <button
+                class="filter-chip"
+                type="button"
+                data-filter-category="all"
+                aria-pressed="true"
+              >
+                All
+              </button>
+              <button
+                class="filter-chip"
+                type="button"
+                data-filter-category="camera"
+                aria-pressed="false"
+              >
+                <img
+                  class="filter-chip-icon"
+                  src="assets/brand/icon-cameras.webp?v=20261212-4"
+                  alt=""
+                  width="20"
+                  height="20"
+                  aria-hidden="true"
+                />
+                Cameras
+              </button>
+              <button
+                class="filter-chip"
+                type="button"
+                data-filter-category="light"
+                aria-pressed="false"
+              >
+                <img
+                  class="filter-chip-icon"
+                  src="assets/brand/icon-lights.webp?v=20261212-4"
+                  alt=""
+                  width="20"
+                  height="20"
+                  aria-hidden="true"
+                />
+                Lights
+              </button>
+              <button
+                class="filter-chip"
+                type="button"
+                data-filter-category="motion"
+                aria-pressed="false"
+              >
+                <img
+                  class="filter-chip-icon"
+                  src="assets/brand/icon-motion.webp?v=20261212-4"
+                  alt=""
+                  width="20"
+                  height="20"
+                  aria-hidden="true"
+                />
+                Motion
+              </button>
+              <button
+                class="filter-chip"
+                type="button"
+                data-filter-category="audio"
+                aria-pressed="false"
+              >
+                <img
+                  class="filter-chip-icon"
+                  src="assets/brand/icon-recorders.webp?v=20261212-4"
+                  alt=""
+                  width="20"
+                  height="20"
+                  aria-hidden="true"
+                />
+                Audio
+              </button>
+              <button
+                class="filter-chip"
+                type="button"
+                data-filter-category="network"
+                aria-pressed="false"
+              >
+                <img
+                  class="filter-chip-icon"
+                  src="assets/brand/icon-switches.webp?v=20261212-4"
+                  alt=""
+                  width="20"
+                  height="20"
+                  aria-hidden="true"
+                />
+                Local network
+              </button>
+            </div>
+
+            <div
+              class="filter-group"
+              role="group"
+              aria-label="Filter by evidence level"
+            >
+              <span class="filter-group-label">Status</span>
+              <button
+                class="filter-chip"
+                type="button"
+                data-filter-status="all"
+                aria-pressed="true"
+              >
+                All statuses
+              </button>
+              <button
+                class="filter-chip"
+                type="button"
+                data-filter-status="current"
+                aria-pressed="false"
+              >
+                Supported
+              </button>
+              <button
+                class="filter-chip"
+                type="button"
+                data-filter-status="verified"
+                aria-pressed="false"
+              >
+                Verified bounded
+              </button>
+              <button
+                class="filter-chip"
+                type="button"
+                data-filter-status="experimental"
+                aria-pressed="false"
+              >
+                Experimental
+              </button>
+              <button
+                class="filter-chip"
+                type="button"
+                data-filter-status="research"
+                aria-pressed="false"
+              >
+                Research / later
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="matrix-empty" data-filter-empty hidden>
+          <p>No hardware entries match that combination of gear and status.</p>
+          <button
+            class="button button-secondary"
+            type="button"
+            data-filter-reset
+          >
+            Show all 24 entries
+          </button>
+        </div>
+
+        <div class="matrix-wrap" data-matrix-wrap>
           <table class="compat-matrix">
             <caption class="sr-only">
               Device compatibility, observed behavior, and remaining checks
@@ -164,16 +404,16 @@
               </tr>
             </thead>
             <tbody>
-              <tr>
+              <tr data-category="motion" data-status="current">
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Motion</span>iFootage Shark Nano
                   II
                 </th>
                 <td data-label="Evidence">
-                  <span class="status status-current">Current</span>
+                  <span class="status status-current">Supported</span>
                 </td>
                 <td data-label="What works">
-                  Pair/reconnect, battery, keypoints A–H, manual movement,
+                  Pair/reconnect, battery, keypoints A-H, manual movement,
                   timing, loop/direction, and run control.
                 </td>
                 <td data-label="Open boundary">
@@ -181,13 +421,13 @@
                   not proof.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="camera" data-status="current">
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Camera · BR-E1 mode</span>Canon
                   EOS R6 Mark II / III
                 </th>
                 <td data-label="Evidence">
-                  <span class="status status-current">Current</span>
+                  <span class="status status-current">Supported</span>
                 </td>
                 <td data-label="What works">
                   Bonded pairing, reconnect, and stateless movie-record trigger
@@ -197,26 +437,28 @@
                   No recording-state readback. EOS R6 is not claimed.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="camera" data-status="verified">
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Camera · smartphone mode</span
                   >Canon EOS R6 Mark II / III
                 </th>
                 <td data-label="Evidence">
-                  <span class="status status-verified">Verified bounded</span>
+                  <span class="status status-verified">Supported (bounded)</span>
                 </td>
                 <td data-label="What works">
                   Explicit movie Start/Stop, camera-reported recording state,
-                  automatic wake, and explicit power-down.
+                  auto-naming, automatic or trigger-button wake, and explicit
+                  power-down.
                 </td>
                 <td data-label="Open boundary">
-                  Full Wi-Fi/CCAPI handoff remains blocked; extended lifecycle
-                  gates remain.
+                  Forget/re-pair and coexistence gates remain; Wi-Fi/CCAPI
+                  handoff remains blocked.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="camera" data-status="current">
                 <th scope="row" data-label="Device / path">
-                  <span class="device-family">Camera</span>Insta360 X3
+                  <span class="device-family">Camera · GPS Remote</span
+                  >Insta360 X3
                 </th>
                 <td data-label="Evidence">
                   <span class="status status-current">Supported</span>
@@ -229,9 +471,10 @@
                   open.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="camera" data-status="current">
                 <th scope="row" data-label="Device / path">
-                  <span class="device-family">Camera</span>Insta360 X4
+                  <span class="device-family">Camera · GPS Remote</span
+                  >Insta360 X4
                 </th>
                 <td data-label="Evidence">
                   <span class="status status-current">Supported</span>
@@ -244,9 +487,10 @@
                   open.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="camera" data-status="current">
                 <th scope="row" data-label="Device / path">
-                  <span class="device-family">Camera</span>Insta360 X4 Air
+                  <span class="device-family">Camera · GPS Remote</span
+                  >Insta360 X4 Air
                 </th>
                 <td data-label="Evidence">
                   <span class="status status-current">Supported</span>
@@ -259,9 +503,10 @@
                   open.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="camera" data-status="current">
                 <th scope="row" data-label="Device / path">
-                  <span class="device-family">Camera</span>Insta360 X5
+                  <span class="device-family">Camera · GPS Remote</span
+                  >Insta360 X5
                 </th>
                 <td data-label="Evidence">
                   <span class="status status-current">Supported</span>
@@ -275,37 +520,60 @@
                   open.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="camera" data-status="experimental">
+                <th scope="row" data-label="Device / path">
+                  <span class="device-family">Camera · Mini Remote</span
+                  >Insta360 X5 / X6
+                </th>
+                <td data-label="Evidence">
+                  <span class="status status-experimental">Experimental</span>
+                </td>
+                <td data-label="What works">
+                  Exact Insta360 Mini Remote advertising, 0x55 state handling,
+                  shutdown (CAMERA OFF), and ORBIT wake.
+                </td>
+                <td data-label="Open boundary">
+                  X6 Start/Stop and status panel run plus X5 Mini and GO Ultra
+                  hardware checks remain open.
+                </td>
+              </tr>
+              <tr data-category="camera" data-status="verified">
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Camera</span>DJI Osmo Action 5 Pro
                 </th>
                 <td data-label="Evidence">
-                  <span class="status status-verified">Verified bounded</span>
+                  <span class="status status-verified">Supported (bounded)</span>
                 </td>
                 <td data-label="What works">
                   On-panel first-pair code, explicit Start/Stop, and
                   camera-originated recording status.
                 </td>
                 <td data-label="Open boundary">
-                  Reconnect, forget/re-pair, and coexistence cycles remain open.
+                  Reconnect after Sleep/power-off, forget/re-pair, and
+                  coexistence cycles remain open.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="camera" data-status="verified">
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Camera</span>DJI Osmo 360
                 </th>
                 <td data-label="Evidence">
-                  <span class="status status-verified">Verified bounded</span>
+                  <span class="status status-verified">Supported (bounded)</span>
                 </td>
                 <td data-label="What works">
                   On-panel first-pair code, explicit Start/Stop, and
                   camera-originated recording status.
                 </td>
                 <td data-label="Open boundary">
-                  Reconnect, forget/re-pair, and coexistence cycles remain open.
+                  Reconnect after Sleep/power-off, forget/re-pair, and
+                  coexistence cycles remain open.
                 </td>
               </tr>
-              <tr id="phone-pixel-evidence">
+              <tr
+                id="phone-pixel-evidence"
+                data-category="camera"
+                data-status="verified"
+              >
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Camera · phone shutter</span
                   >Google Pixel 9
@@ -321,7 +589,11 @@
                   Other phone models and multi-phone verification remain open.
                 </td>
               </tr>
-              <tr id="phones">
+              <tr
+                id="phones"
+                data-category="camera"
+                data-status="experimental"
+              >
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Camera · phone shutter</span>
                   iPhone · Samsung Galaxy · OnePlus · Xiaomi / Redmi · other
@@ -360,24 +632,24 @@
                   not reported back.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="audio" data-status="verified">
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Recorder · AK-BT1</span>Tascam
                   Portacapture X8
                 </th>
                 <td data-label="Evidence">
-                  <span class="status status-current">Current, bounded</span>
+                  <span class="status status-verified">Supported (bounded)</span>
                 </td>
                 <td data-label="What works">
                   Explicit record Start/Stop, recorder-confirmed state, and
                   state restoration after reconnect.
                 </td>
                 <td data-label="Open boundary">
-                  Battery, media, mixer, and broader recorder control are
-                  outside this tranche.
+                  Battery, media, mixer, and untested sibling Portacapture
+                  models remain open.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="network" data-status="verified">
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Local network</span>Home Assistant
                   entities
@@ -392,11 +664,11 @@
                   scenes, or scripts over local HTTP/WebSocket.
                 </td>
                 <td data-label="Open boundary">
-                  Full entity-domain, lifecycle, failure-recovery, and endurance
-                  coverage remain open.
+                  All six domains end-to-end, HTTP/WS auth recovery, and
+                  10-cycle teardown heap soak remain open.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="camera" data-status="current">
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Camera · Open GoPro BLE</span
                   >GoPro MAX2
@@ -406,77 +678,79 @@
                 </td>
                 <td data-label="What works">
                   Bonded pairing, explicit Start/Stop, confirmed recording
-                  state, Sleep, physical wake, reconnect, and post-boot Ready.
+                  state, Sleep, physical or trigger-button wake, reconnect, and
+                  post-boot Ready.
                 </td>
                 <td data-label="Open boundary">
-                  Other GoPro models and broader coexistence coverage remain
-                  open.
+                  Camera-button recording state sync, forget/re-pair,
+                  multi-GoPro, coexistence, and other GoPro models remain open.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="light" data-status="verified">
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Light · amaran</span>Ray 60c
                 </th>
                 <td data-label="Evidence">
-                  <span class="status status-current">Supported</span>
+                  <span class="status status-verified">Supported (bounded)</span>
                 </td>
                 <td data-label="What works">
                   Unified Aputure Light controls and per-node power/look
                   routing.
                 </td>
                 <td data-label="Open boundary">
-                  Recovery, multi-fixture isolation, and soak gates remain open.
+                  Recovery, 4-fixture unicast isolation, and soak gates remain
+                  open.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="light" data-status="verified">
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Light · amaran</span>Ace 25c
                 </th>
                 <td data-label="Evidence">
-                  <span class="status status-current">Supported</span>
+                  <span class="status status-verified">Supported (bounded)</span>
                 </td>
                 <td data-label="What works">
                   First-time setup, exact identity, per-node power/look routing,
                   RGB, and power confirmation.
                 </td>
                 <td data-label="Open boundary">
-                  Full four-fixture isolation, color confirmation, fallback, and
+                  4-fixture unicast isolation, color confirmation, fallback, and
                   soak remain open.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="light" data-status="verified">
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Light · Aputure</span>MC Pro
                 </th>
                 <td data-label="Evidence">
-                  <span class="status status-current">Supported</span>
+                  <span class="status status-verified">Supported (bounded)</span>
                 </td>
                 <td data-label="What works">
                   First-time setup, exact identity, per-node power/look routing,
                   RGB, and power confirmation.
                 </td>
                 <td data-label="Open boundary">
-                  Full four-fixture isolation, color confirmation, fallback, and
+                  4-fixture unicast isolation, color confirmation, fallback, and
                   soak remain open.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="light" data-status="verified">
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Light · Aputure</span>MT Pro
                 </th>
                 <td data-label="Evidence">
-                  <span class="status status-current">Supported</span>
+                  <span class="status status-verified">Supported (bounded)</span>
                 </td>
                 <td data-label="What works">
                   First-time setup and unified Aputure Light controls are
                   physically verified.
                 </td>
                 <td data-label="Open boundary">
-                  Current firmware labels it MC Pro; exact identity mapping,
-                  recovery, and soak remain open.
+                  Current firmware labels it MC Pro; UUID-prefix MT/MC Pro
+                  split, recovery, and soak remain open.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="light" data-status="experimental">
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Light candidates · amaran</span
                   >Pano 60c / Pano 120c
@@ -491,7 +765,7 @@
                   These exact fixtures have not passed their hardware gates.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="light" data-status="experimental">
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Light</span>Zhiyun MOLUS X100 /
                   X60RGB
@@ -500,15 +774,16 @@
                   <span class="status status-experimental">Experimental</span>
                 </td>
                 <td data-label="What works">
-                  X100 power and CCT/brightness; X60RGB adds captured RGB
-                  hue/saturation through the shared mesh path.
+                  Bench-verified X100 power, 100 K CCT, and brightness with
+                  read-back confirmation; X60RGB adds RGB/HSI over the shared
+                  cross-brand mesh gateway.
                 </td>
                 <td data-label="Open boundary">
-                  Complete panel-originated optical, reconnect, recovery, and
-                  coexistence gates remain open.
+                  Second same-model selector allocation, non-gateway
+                  drop/fallback, and soak gates remain open.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="camera" data-status="experimental">
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Camera candidates</span>Insta360
                   GO 3 / GO Ultra
@@ -527,7 +802,7 @@
                   established.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="camera" data-status="research">
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Camera</span>Sony
                   RMT-P1BT-compatible
@@ -543,7 +818,7 @@
                   No savable driver or camera test yet.
                 </td>
               </tr>
-              <tr>
+              <tr data-category="audio" data-status="research">
                 <th scope="row" data-label="Device / path">
                   <span class="device-family">Recorder</span>Deity PR4
                 </th>
@@ -562,23 +837,44 @@
         </div>
       </section>
 
-      <section class="compat-notes section">
-        <div class="section-label reveal"><span>03</span> Before you build</div>
-        <div class="compat-notes-grid reveal">
-          <h2>Compatibility is a test result,<br /><em>not a vibe.</em></h2>
-          <div>
+      <section class="compat-notes reveal" aria-labelledby="notes-title">
+        <p class="section-kicker">Before you build</p>
+        <div class="compat-notes-grid">
+          <h2 id="notes-title">
+            Compatibility is a test result,<br /><em>not a vibe.</em>
+          </h2>
+          <div class="compat-notes-body">
             <p>
               Firmware can implement a protocol while a specific model, firmware
               revision, reconnect path, or mixed-device sequence remains
               untested. Ble(e)p keeps those boundaries visible so you can decide
               what belongs in your studio.
             </p>
+            <div class="compat-contrib-box">
+              <p class="compat-contrib-title">Help close an open gate</p>
+              <p>
+                Have one of these cameras, lights, or recorders on your bench?
+                You can verify open reconnect/coexistence checks or capture
+                sanitized BLE packets for unsupported gear like Sony RMT-P1BT or
+                Deity PR4.
+              </p>
+            </div>
             <div class="closing-actions">
               <a
                 class="button button-primary"
-                href="https://github.com/nethunter/bleep/blob/main/docs/device-support.md"
-                >Read detailed device notes
+                href="https://github.com/nethunter/bleep/blob/main/CONTRIBUTING.md"
+                >Contribute &amp; test gates
                 <span aria-hidden="true">↗</span></a
+              >
+              <a
+                class="button button-secondary"
+                href="https://github.com/nethunter/bleep/blob/main/docs/protocols/guides/capture-workflow.md"
+                >BLE capture guide <span aria-hidden="true">↗</span></a
+              >
+              <a
+                class="button button-secondary"
+                href="https://github.com/nethunter/bleep/blob/main/docs/device-support.md"
+                >Detailed device notes <span aria-hidden="true">↗</span></a
               >
               <a class="button button-secondary" href="index.html"
                 >Back to Ble(e)p <span aria-hidden="true">←</span></a
@@ -592,8 +888,13 @@
     <footer class="site-footer">
       <div class="footer-top">
         <a class="brand" href="#main" aria-label="Ble(e)p home"
-          >ble<span>(e)</span>p<span class="brand-period">.</span></a
-        >
+          ><img
+            class="brand-logo"
+            src="assets/brand/bleep-logo.webp?v=20261212-4"
+            alt="Ble(e)p"
+            width="98"
+            height="30"
+        /></a>
         <p>
           A little device for the things you make.<br />By Hacking Modern Life.
         </p>
@@ -605,7 +906,11 @@
           <a href="https://github.com/nethunter/bleep">GitHub ↗</a
           ><a href="https://www.youtube.com/@hml">YouTube ↗</a
           ><a href="compatibility.html">Compatibility</a
-          ><a href="downloads/bleep-instruction-manual.pdf">Owner’s guide</a>
+          ><a href="downloads/bleep-instruction-manual.pdf">Owner’s guide</a
+          ><a
+            href="https://github.com/nethunter/bleep/blob/main/CONTRIBUTING.md"
+            >Contributing ↗</a
+          >
         </nav>
         <span>BLUETOOTH LINKS EVERYTHING, EVENTUALLY, PROBABLY.</span>
       </div>

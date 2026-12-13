@@ -3,9 +3,23 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f4f1e8" />
-    <title>Off script — Ble(e)p</title>
-    <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+    <meta name="theme-color" content="#0b0e13" />
+    <title>Off script - Ble(e)p</title>
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="64x64"
+      href="/assets/favicon.png?v=20261212-4"
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="/assets/favicon.svg?v=20261212-4"
+    />
+    <link
+      rel="apple-touch-icon"
+      href="/assets/apple-touch-icon.png?v=20261212-4"
+    />
     <link
       rel="preload"
       href="/assets/fonts/archivo-black-400.woff2"
@@ -21,29 +35,109 @@
       crossorigin
     />
     <link rel="stylesheet" href="/assets/fonts/fonts.css?v=20260906-1" />
-    <link rel="stylesheet" href="/styles.css?v=20260907-1" />
+    <link rel="stylesheet" href="/subpages.css?v=20261212-4" />
+    <script src="/subpages.js?v=20261212-4" defer></script>
   </head>
-  <body>
-    <main
-      class="closing section"
-      style="
-        min-height: 100svh;
-        display: grid;
-        place-content: center;
-        gap: 28px;
-      "
-    >
+  <body class="not-found-page">
+    <div class="subpage-backdrop" aria-hidden="true">
+      <img
+        class="subpage-layer subpage-layer-scene"
+        src="/assets/layers/s1-scene-3840.webp?v=20261212-4"
+        alt=""
+        width="3840"
+        height="2160"
+        data-subpage-layer="scene"
+      />
+      <img
+        class="subpage-layer subpage-layer-near"
+        src="/assets/layers/s1-near-3840.webp?v=20261212-4"
+        alt=""
+        width="3840"
+        height="2160"
+        data-subpage-layer="near"
+      />
+      <div class="subpage-scrim"></div>
+    </div>
+
+    <a class="skip-link" href="#main">Skip to page content</a>
+
+    <header class="site-header" data-header>
       <a class="brand" href="/" aria-label="Ble(e)p home"
-        >ble<span>(e)</span>p<span class="brand-period">.</span></a
+        ><img
+          class="brand-logo"
+          src="/assets/brand/bleep-logo.webp?v=20261212-4"
+          alt="Ble(e)p"
+          width="98"
+          height="30"
+      /></a>
+      <button
+        class="nav-toggle"
+        type="button"
+        aria-expanded="false"
+        aria-controls="site-nav"
+        data-nav-toggle
       >
-      <p class="eyebrow">404 / A LITTLE OFF SCRIPT</p>
-      <h1 style="font-size: clamp(44px, 8vw, 100px)">Missed our cue.</h1>
-      <p>This page isn’t here. Let’s get you back to the studio.</p>
-      <p>
-        <a class="button button-dark" href="/"
-          >Back to Ble(e)p <span aria-hidden="true">↗</span></a
+        Menu +
+      </button>
+      <nav
+        class="site-nav"
+        id="site-nav"
+        data-nav
+        aria-label="Primary navigation"
+      >
+        <a href="/">Home</a>
+        <a href="/#live-demo">Live Demo</a>
+        <a href="/compatibility.html">Compatibility</a>
+        <a class="nav-cta" href="https://github.com/nethunter/bleep"
+          >GitHub <span aria-hidden="true">↗</span></a
         >
-      </p>
+      </nav>
+    </header>
+
+    <main class="not-found-main" id="main" tabindex="-1">
+      <section class="not-found-card reveal" aria-labelledby="not-found-title">
+        <div class="not-found-text">
+          <p class="eyebrow">
+            <span class="live-dot" aria-hidden="true"></span> 404 / A LITTLE OFF
+            SCRIPT
+          </p>
+          <h1 id="not-found-title">Missed our cue.</h1>
+          <p class="not-found-copy">
+            This page isn’t here. Let’s get you back to the studio.
+          </p>
+          <div class="closing-actions">
+            <a class="button button-primary" href="/"
+              >Back to Ble(e)p <span aria-hidden="true">↗</span></a
+            >
+            <a class="button button-secondary" href="/compatibility.html"
+              >Compatibility matrix</a
+            >
+          </div>
+        </div>
+        <div class="not-found-visual" aria-hidden="true">
+          <div class="signal-ripple"><i></i><i></i><i></i></div>
+          <img
+            class="mascot-float"
+            src="/assets/brand/bleep-mascot.webp?v=20261212-4"
+            alt=""
+            width="220"
+            height="217"
+          />
+        </div>
+      </section>
     </main>
+
+    <footer class="site-footer">
+      <div class="footer-bottom">
+        <span>© <span data-year>2026</span> HML Studio</span>
+        <nav aria-label="Footer navigation">
+          <a href="/">Home</a>
+          <a href="/#live-demo">Live Demo</a>
+          <a href="/compatibility.html">Compatibility</a>
+          <a href="/downloads/bleep-instruction-manual.pdf">Owner’s guide</a>
+          <a href="https://github.com/nethunter/bleep">GitHub ↗</a>
+        </nav>
+      </div>
+    </footer>
   </body>
 </html>
