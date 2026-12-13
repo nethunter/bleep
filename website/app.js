@@ -641,6 +641,34 @@ let settleTimer = 0;
 let settleRaf1 = 0;
 let settleRaf2 = 0;
 let suppressSettleUntil = 0;
+let gestureStartY = window.scrollY;
+let gestureDir = 0;
+let lastWheelTime = 0;
+let sectionCatchActive = false;
+let sectionCatchAt = 0;
+let sectionCatchDir = 0;
+let sectionCatchMinDelta = Infinity;
+let touchStartY = null;
+
+function getSnapStops() {
+  const y = window.scrollY;
+  const rawStops = [];
+  for (const id of SNAP_SECTION_IDS) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    rawStops.push(Math.max(0, Math.round(el.getBoundingClientRect().top + y)));
+  }
+  rawStops.push(Math.max(0, Math.round(cachedDocScrollable)));
+  rawStops.sort((a, b) => a - b);
+
+  const stops = [];
+  for (const s of rawStops) {
+    if (!stops.length || s - stops[stops.length - 1] > 2) {
+      stops.push(s);
+    }
+  }
+  return stops;
+}
 
 function clearSettleTimers() {
   window.clearTimeout(settleTimer);
@@ -653,6 +681,8 @@ function clearSettleTimers() {
 function suppressAutoSettle(ms = 900) {
   clearSettleTimers();
   userScrolling = false;
+  sectionCatchActive = false;
+  touchStartY = null;
   suppressSettleUntil = performance.now() + ms;
 }
 
@@ -678,6 +708,46 @@ function performDirectionalSettle() {
       userScrolling = false;
       const y = window.scrollY;
       const vh = Math.max(1, cachedViewportH);
+      const stops = getSnapStops();
+      if (stops.length < 2) return;
+
+      // If a fast touch fling skipped past the adjacent section boundary, land back on it
+      if (touchStartY !== null) {
+        const startY = touchStartY;
+        touchStartY = null;
+        const delta = y - startY;
+        if (Math.abs(delta) > 40) {
+          if (delta > 0) {
+            const nextStop = stops.find((s) => s > startY + 32);
+            if (
+              nextStop !== undefined &&
+              y > nextStop + 24 &&
+              y - nextStop < vh * 1.4
+            ) {
+              suppressAutoSettle(550);
+              window.scrollTo({ top: nextStop, behavior: "smooth" });
+              return;
+            }
+          } else {
+            let prevStop;
+            for (let i = stops.length - 1; i >= 0; i--) {
+              if (stops[i] < startY - 32) {
+                prevStop = stops[i];
+                break;
+              }
+            }
+            if (
+              prevStop !== undefined &&
+              y < prevStop - 24 &&
+              prevStop - y < vh * 1.4
+            ) {
+              suppressAutoSettle(550);
+              window.scrollTo({ top: prevStop, behavior: "smooth" });
+              return;
+            }
+          }
+        }
+      }
 
       // Let user read freely inside the interior of any section taller than the viewport
       for (const id of SNAP_SECTION_IDS) {
@@ -687,23 +757,6 @@ function performDirectionalSettle() {
         const secBottom = secTop + el.offsetHeight;
         if (y > secTop + 20 && y + vh < secBottom - 20) return;
       }
-
-      const rawStops = [];
-      for (const id of SNAP_SECTION_IDS) {
-        const el = document.getElementById(id);
-        if (!el) continue;
-        rawStops.push(Math.max(0, Math.round(el.getBoundingClientRect().top + y)));
-      }
-      rawStops.push(Math.max(0, Math.round(cachedDocScrollable)));
-      rawStops.sort((a, b) => a - b);
-
-      const stops = [];
-      for (const s of rawStops) {
-        if (!stops.length || s - stops[stops.length - 1] > 2) {
-          stops.push(s);
-        }
-      }
-      if (stops.length < 2) return;
 
       let prevTop = stops[0];
       let nextTop = stops[stops.length - 1];
@@ -781,20 +834,101 @@ window.addEventListener(
   "wheel",
   (event) => {
     if (isScreenshot || isReducedMotion()) return;
-    if (performance.now() < suppressSettleUntil) return;
-    userScrolling = true;
-    if (Math.abs(event.deltaY) > 0) {
-      lastScrollDir = event.deltaY > 0 ? 1 : -1;
+    const now = performance.now();
+    const dy = event.deltaY;
+    const absDy = Math.abs(dy);
+    if (absDy === 0) return;
+    const dir = dy > 0 ? 1 : -1;
+    const gap = now - lastWheelTime;
+    lastWheelTime = now;
+
+    // Normalize wheel delta to approximate pixels across line/page/pixel modes
+    const dyPx =
+      event.deltaMode === 1
+        ? dy * 32
+        : event.deltaMode === 2
+          ? dy * Math.max(1, cachedViewportH)
+          : dy;
+
+    if (sectionCatchActive) {
+      const elapsed = now - sectionCatchAt;
+      const reversedDir = dir !== sectionCatchDir;
+      const freshImpulse =
+        elapsed > 170 &&
+        (gap > 140 ||
+          (absDy > sectionCatchMinDelta * 1.45 + 10 && absDy >= 16));
+      const maxHoldMs = absDy <= 24 ? 760 : 580;
+      if (reversedDir || freshImpulse || elapsed > maxHoldMs) {
+        sectionCatchActive = false;
+        suppressSettleUntil = 0;
+        gestureStartY = window.scrollY;
+        gestureDir = dir;
+      } else {
+        sectionCatchMinDelta = Math.min(sectionCatchMinDelta, absDy);
+        event.preventDefault();
+        return;
+      }
     }
+
+    if (now < suppressSettleUntil) return;
+
+    if (!userScrolling || gap > 180 || dir !== gestureDir) {
+      gestureStartY = window.scrollY;
+      gestureDir = dir;
+    }
+
+    userScrolling = true;
+    lastScrollDir = dir;
+
+    // Prevent a fast single flick from skipping past the next section boundary
+    const stops = getSnapStops();
+    let catchTarget;
+    if (dir > 0) {
+      const nextStop = stops.find((s) => s > gestureStartY + 32);
+      if (nextStop !== undefined && window.scrollY + dyPx >= nextStop - 16) {
+        catchTarget = nextStop;
+      }
+    } else {
+      let prevStop;
+      for (let i = stops.length - 1; i >= 0; i--) {
+        if (stops[i] < gestureStartY - 32) {
+          prevStop = stops[i];
+          break;
+        }
+      }
+      if (prevStop !== undefined && window.scrollY + dyPx <= prevStop + 16) {
+        catchTarget = prevStop;
+      }
+    }
+
+    if (catchTarget !== undefined) {
+      event.preventDefault();
+      sectionCatchActive = true;
+      sectionCatchAt = now;
+      sectionCatchDir = dir;
+      sectionCatchMinDelta = absDy;
+      clearSettleTimers();
+      userScrolling = false;
+      suppressSettleUntil = now + 520;
+      window.scrollTo({
+        top: Math.max(0, Math.round(catchTarget)),
+        behavior: "smooth",
+      });
+      return;
+    }
+
     scheduleIdleSettle();
   },
-  { passive: true },
+  { passive: false },
 );
 
 window.addEventListener(
   "touchstart",
   () => {
     if (isScreenshot || isReducedMotion()) return;
+    sectionCatchActive = false;
+    gestureStartY = window.scrollY;
+    touchStartY = window.scrollY;
     userScrolling = true;
     clearSettleTimers();
   },
@@ -1082,6 +1216,7 @@ const demo = document.querySelector("[data-demo]");
 if (demo) {
   const seqCanvasEl = demo.querySelector(".seq-canvas-16x9");
   const button = demo.querySelector("[data-play-demo]");
+  const calloutButton = demo.querySelector("[data-hotspot-callout]");
   const launchButton = demo.querySelector("[data-launch-sequence]");
   const hotspotTitleEl = demo.querySelector("[data-hotspot-title]");
   const hotspotSubEl = demo.querySelector("[data-hotspot-sub]");
@@ -1156,6 +1291,10 @@ if (demo) {
     if (button) {
       button.setAttribute("aria-label", ariaLabel);
       button.setAttribute("aria-pressed", String(activeOrPlaying));
+    }
+    if (calloutButton) {
+      calloutButton.setAttribute("aria-label", ariaLabel);
+      calloutButton.setAttribute("aria-pressed", String(activeOrPlaying));
     }
     if (launchButton) {
       launchButton.textContent = launchLabel;
@@ -1247,6 +1386,7 @@ if (demo) {
   };
 
   button?.addEventListener("click", togglePlayback);
+  calloutButton?.addEventListener("click", togglePlayback);
   launchButton?.addEventListener("click", togglePlayback);
 
   steps.forEach((el) =>

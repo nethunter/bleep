@@ -5,20 +5,48 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="Ble(e)p is an open-source handheld Bluetooth remote for studio lights, cameras, audio, and motion."
+      content="One pocket open-source Bluetooth remote for studio lights, cameras, audio recorders, and motion sliders. ESP32-C3, Apache 2.0."
     />
     <meta name="theme-color" content="#0b0e13" />
+    <link rel="canonical" href="https://bleep.hml.tech/" />
+    <meta property="og:site_name" content="Ble(e)p" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://bleep.hml.tech/" />
     <meta property="og:title" content="Ble(e)p: Your studio. On cue." />
     <meta
       property="og:description"
-      content="Open-source handheld Bluetooth remote for studio lights, cameras, audio, and motion."
+      content="One pocket open-source Bluetooth remote for studio lights, cameras, audio recorders, and motion sliders. ESP32-C3, Apache 2.0."
     />
     <meta
       property="og:image"
-      content="https://bleep.hml.tech/assets/og-card.png?v=20261213-6"
+      content="https://bleep.hml.tech/assets/og-card.jpg?v=20261213-19"
     />
-    <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://bleep.hml.tech/" />
+    <meta
+      property="og:image:secure_url"
+      content="https://bleep.hml.tech/assets/og-card.jpg?v=20261213-19"
+    />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Ble(e)p open-source pocket studio Bluetooth controller on a lit studio desk with Canon cinema camera, glowing softbox, and Tascam Portacapture X8"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Ble(e)p: Your studio. On cue." />
+    <meta
+      name="twitter:description"
+      content="One pocket open-source Bluetooth remote for studio lights, cameras, audio recorders, and motion sliders. ESP32-C3, Apache 2.0."
+    />
+    <meta
+      name="twitter:image"
+      content="https://bleep.hml.tech/assets/og-card.jpg?v=20261213-19"
+    />
+    <meta
+      name="twitter:image:alt"
+      content="Ble(e)p open-source pocket studio Bluetooth controller on a lit studio desk with Canon cinema camera, glowing softbox, and Tascam Portacapture X8"
+    />
     <title>Ble(e)p: Your studio. On cue.</title>
     <link
       rel="icon"
@@ -50,8 +78,8 @@
       crossorigin
     />
     <link rel="stylesheet" href="assets/fonts/fonts.css?v=20261213-6" />
-    <link rel="stylesheet" href="styles.css?v=20261213-18" />
-    <script type="module" src="app.js?v=20261213-18"></script>
+    <link rel="stylesheet" href="styles.css?v=20261213-19" />
+    <script type="module" src="app.js?v=20261213-20"></script>
   </head>
   <body>
     <a class="skip-link" href="#demo-sequence">Skip to studio demo</a>
@@ -625,15 +653,17 @@
                 <span class="seq-hotspot-halo" aria-hidden="true"></span>
                 <span class="seq-hotspot-core" aria-hidden="true"></span>
               </button>
-              <div
+              <button
+                type="button"
                 class="seq-hotspot-callout"
                 data-hotspot-callout
-                aria-hidden="true"
+                aria-pressed="false"
+                aria-label="Press Ble(e)p's orange physical button to start studio sequence"
               >
-                <div class="seq-hotspot-callout-copy">
+                <span class="seq-hotspot-callout-copy">
                   <strong data-hotspot-title>Press Ble(e)p's button</strong>
                   <small data-hotspot-sub>Start studio sequence</small>
-                </div>
+                </span>
                 <svg
                   class="seq-hotspot-arrow"
                   viewBox="0 0 28 24"
@@ -644,7 +674,7 @@
                   <path d="M3 4 Q16 5 23 19" />
                   <path d="M16 17 L23.5 19.5 L24.5 11.5" />
                 </svg>
-              </div>
+              </button>
             </div>
           </div>
 

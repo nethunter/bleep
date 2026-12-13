@@ -1625,7 +1625,8 @@ html.js.reduced-motion [data-arrive] {
   box-shadow: 0 0 14px rgba(240, 104, 56, 0.85);
 }
 
-.seq-device-hotspot:hover .seq-hotspot-halo {
+.seq-device-hotspot:hover .seq-hotspot-halo,
+.seq-hotspot-anchor:has(.seq-hotspot-callout:hover) .seq-hotspot-halo {
   transform: translate(-50%, -50%) scale(1.16);
   box-shadow: 0 0 36px rgba(245, 126, 84, 0.9);
 }
@@ -1639,6 +1640,9 @@ html.js.reduced-motion [data-arrive] {
   gap: 8px;
   padding: 10px 14px;
   border-radius: 12px;
+  appearance: none;
+  font: inherit;
+  color: var(--ink);
   background: linear-gradient(
     155deg,
     rgba(24, 30, 44, 0.92) 0%,
@@ -1652,10 +1656,38 @@ html.js.reduced-motion [data-arrive] {
     inset 0 1px 0 rgba(244, 239, 230, 0.16);
   text-align: left;
   white-space: nowrap;
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
   transition:
+    transform 0.22s var(--spring),
     border-color 0.25s ease,
     box-shadow 0.25s ease;
+}
+
+.seq-hotspot-callout:hover {
+  transform: translateY(-2px);
+  border-color: rgba(245, 126, 84, 0.9);
+  box-shadow:
+    0 22px 48px rgba(5, 8, 13, 0.78),
+    0 0 30px rgba(240, 104, 56, 0.28),
+    inset 0 1px 0 rgba(244, 239, 230, 0.24);
+}
+
+.seq-hotspot-callout:active {
+  transform: translateY(0) scale(0.985);
+}
+
+.seq-hotspot-callout:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 4px;
+}
+
+.studio-demo[data-step="3"] .seq-hotspot-callout:hover {
+  border-color: rgba(114, 219, 252, 0.9);
+  box-shadow:
+    0 22px 48px rgba(5, 8, 13, 0.78),
+    0 0 30px rgba(53, 199, 242, 0.3),
+    inset 0 1px 0 rgba(166, 235, 255, 0.26);
 }
 
 .seq-hotspot-callout-copy {

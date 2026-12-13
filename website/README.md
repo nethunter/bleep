@@ -46,7 +46,10 @@ implied finished-product availability.
     `[data-toc-progress]` `0%..100%`) opens `#site-toc-panel` (including `Light
     & Motion UI`).
   - Zero-lag scroll & directional idle-settle: `app.js` renders scroll progress
-    synchronously pre-paint (`1:1`, zero scroll lerp) and uses a user-only
+    synchronously pre-paint (`1:1`, zero scroll lerp), applies a per-section
+    kinetic landing catch (preventing fast single flicks down or up from
+    skipping past the next section boundary while immediately releasing on
+    direction reversal, pause, or a fresh flick), and uses a user-only
     directional idle-settle (`160ms` + 2-RAF velocity-zero debounce, catching
     within `min(470px, 49.5%` of adjacent section gap`)` with tall-section
     protection) instead of compositor `scroll-snap-type` so wheel gestures
@@ -250,12 +253,16 @@ Preserved `0.4.0` marketing/fallback assets and `ui_sim` captures remain under
 | `motion-keypoints.png` | `06_shark_keys.png` |
 | `motion-run.png` | `07_shark_run.png` |
 
-`assets/device-poster.svg`, `assets/ui-sequence.png`, and `assets/og-card.png`
-remain unchanged for static/OG/WebGL-fallback usage. A website redesign does not
-regenerate `downloads/bleep-instruction-manual.pdf`.
+`assets/device-poster.svg` and `assets/ui-sequence.png` remain unchanged for
+static/WebGL-fallback usage; `assets/og-card.jpg` (`1200x630`, `< 90 KB`
+progressive JPEG, mirrored to `assets/og-card.png`) and
+`assets/og-compatibility.jpg` (`1200x630`, `< 80 KB` progressive JPEG) serve
+WhatsApp and X (`twitter:card="summary_large_image"`) social share cards. A
+website redesign does not regenerate `downloads/bleep-instruction-manual.pdf`.
 
-Keep asset URLs versioned (`?v=YYYYMMDD-N`, currently `styles.css?v=20261213-18`,
-`app.js?v=20261213-18`, `seq-step-3-spot.webp?v=20261213-18`, `?v=20261213-17`
+Keep asset URLs versioned (`?v=YYYYMMDD-N`, currently `og-card.jpg?v=20261213-19`,
+`og-compatibility.jpg?v=20261213-19`, `app.js?v=20261213-20`, `styles.css?v=20261213-19`,
+`seq-step-3-spot.webp?v=20261213-18`, `?v=20261213-17`
 on `seq-step-{0..3}.webp` and `mask-audio.webp`, `subpages.css?v=20261213-14`,
 `?v=20261213-11` on empty room plates, `?v=20261213-6` on other sequence
 masks/3D JS, and `?v=20261213-4` on shared subpage JS/assets)
