@@ -41,14 +41,16 @@ implied finished-product availability.
     `>= 960px` desktop, a fixed right-edge vertical `.desktop-toc` rail (with
     sliding vertical `[data-toc-indicator]` and right-gutter clearance across
     `960px..1460px`) tracks the active section (`Cover`, `Studio`, `3D`,
-    `Light UI`, `Why Ble(e)p`, `Gear`, `Build`, plus `Devices ↗`), while on
+    `Touch UI`, `Why Ble(e)p`, `Gear`, `Build`, `FAQ`, plus `Devices ↗`), while on
     `< 960px` mobile the hamburger `.toc-wrap` (`[data-toc-toggle]` + live
-    `[data-toc-progress]` `0%..100%`) opens `#site-toc-panel`.
-  - CSS scroll-snap page locking: `html` enables `scroll-snap-type: y mandatory`
-    (disabled on `html.is-screenshot`) with `scroll-snap-align: start;
-    scroll-snap-stop: normal;` across `.scroll-track`, `#demo-sequence`,
-    `#demo-hardware`, `#demo-light`, `#problem-solution`, `#supported-gear`,
-    `#contribute-build`, `#faq`, and `scroll-snap-align: end` on `.hub-footer`.
+    `[data-toc-progress]` `0%..100%`) opens `#site-toc-panel` (including `Light
+    & Motion UI`).
+  - Zero-lag scroll & directional idle-settle: `app.js` renders scroll progress
+    synchronously pre-paint (`1:1`, zero scroll lerp) and uses a user-only
+    directional idle-settle (`160ms` + 2-RAF velocity-zero debounce, catching
+    within `min(470px, 49.5%` of adjacent section gap`)` with tall-section
+    protection) instead of compositor `scroll-snap-type` so wheel gestures
+    remain monotonic with zero mid-gesture backward snaps.
   - Screen 1 lock: `#stage` remains locked to Scene `1` while
     `window.scrollY < cachedDemoSeqTop` so downstream scenes never flash behind
     Screen 1 as opaque `#demo-sequence` scrolls into view.
@@ -72,10 +74,16 @@ Screen 2 sequence stage and flows seamlessly into the transparent 4K stage
 (`#stage`) for Screens 3-7:
 
 - **Screen 2 (`#demo-sequence`, `100lvh`)**: opaque dark full-viewport rendered
-  studio diorama inside `.seq-canvas-16x9` crossfading four pixel-locked
-  `1920x1080` WebPs (`assets/sequence/seq-step-{0..3}.webp`). Pressing either
-  the pulsing on-device orange button hotspot (`.seq-device-hotspot`, at
-  Ble(e)p's 2 o'clock button with `[data-hotspot-callout]`) or the dedicated
+  studio diorama inside `.seq-canvas-16x9` with scroll-driven multi-piece NB3
+  masked parallax assembly/disassembly (`.seq-parallax-assembly` layering
+  `assets/sequence/seq-room-empty-{dark,lit}.webp` behind four CSS-masked
+  pieces `mask-{lights,camera,bleep,audio}.webp` synced to the active step,
+  converging dead-still to `(0, 0)` across `0.94 -> 0.06` before crossfading
+  `.seq-settled-stack` across `0.06 -> 0.01`, and bypassed under
+  `prefers-reduced-motion: reduce` and `html.is-screenshot`) crossfading four
+  pixel-locked `1920x1080` WebPs (`assets/sequence/seq-step-{0..3}.webp`). Pressing either the pulsing
+  on-device orange button hotspot (`.seq-device-hotspot`, at Ble(e)p's 2 o'clock
+  button with `[data-hotspot-callout]`) or the dedicated
   `[data-launch-sequence]` button toggles virtual recording ON and OFF:
   starting from `STANDBY` cascades `step 1` (`LIGHTS SET`) -> `step 2`
   (`CAMERA ROLLING`) -> `step 3` (`RECORDING LIVE`, staying active until stopped),
@@ -92,9 +100,22 @@ Screen 2 sequence stage and flows seamlessly into the transparent 4K stage
   `assets/device-poster.svg` fallback), 5 body + 3 button swatches, drag/keyboard
   rotation, clickable side button, and `screen-tour.js` float directly over
   `.stage-rings`.
-- **Screen 4 (`#demo-light`)**: open-air `240x240` Round Light Control (`CCT` /
-  `RGB`, Kelvin, Tint, Bri, Hue Wheel, Sat, `TURN OFF / TURN ON`) radiating an
-  unclipped `.touch-orbit::before` ambient glow over the studio backdrop.
+- **Screen 4 (`#demo-light`, Dual `240x240` Touchscreens)**: single-screen
+  `.touch-duo-grid` pairing two equal-sized interactive `240x240` circular
+  touchscreens side-by-side (`--u: 1.18px` desktop, `1.04px` on `<= 820px`
+  stacked mobile):
+  - **Left (`Studio Key`)**: interactive lighting touchscreen (`CCT` / `RGB`,
+    Kelvin, Tint, Hue Wheel, Sat, Bri, `TURN OFF / TURN ON`) radiating an
+    unclipped `.touch-orbit::before` ambient glow over the studio backdrop.
+  - **Right (`Shark Nano II`, `[data-motion-playground]`)**: firmware-accurate
+    keyframe motion controller inside `.touch-orbit.touch-orbit-motion` (cool
+    cyan `#35c7f2` ambient glow) with **Keys** view (`A`..`F` keypoint rows
+    moving the carriage on click), circular **Set B Joystick** overlay
+    (`+ Add position` -> draggable pad -> `Save` / `Cancel`), **Settings**
+    overlay (`Speed` `10%-100%`, `Hold` `0s-15s`, `Delete`, `Done`), **Run**
+    view (`Standby` / `Running`, live progress bar, `Loop on/off`,
+    `Forward/Reverse`), and a live horizontal keyframe track indicator below
+    the bezel.
 - **Screen 5 (`#problem-solution`)**: vertically centered single-screen desktop
   layout (`<= 750px` content height on `>= 960px`) pairing floating
   `assets/brand/bleep-mascot.webp` + `.signal-ripple` rings with solo-studio
@@ -113,14 +134,17 @@ Screen 2 sequence stage and flows seamlessly into the transparent 4K stage
   + `ui_sim`, sanitized BLE captures via `capture-workflow.md`, open hardware
   gates in `device-support.md`, and enclosure/docs remixes), five `<details>`
   accordions, and footer links.
-- **Unified 4K world, `.stage-hub-veil` & Smoked Glass**: across Screens 3-7,
+- **Unified 4K world, `.stage-hub-veil` & Nocturnal Glass**: across Screens 3-7,
   `app.js` deterministically blends adjacent section scenes via boundary
   `smoothstep` (`demo-hardware` -> Scene `5`, `demo-light` -> Scene `3`,
   `problem-solution` -> Scene `2`, `supported-gear` -> Scene `4`,
   `contribute-build` / `faq` / footer -> Scene `6`), applies gentle 3-plane
-  parallax + `[data-hub-parallax]` drift, and renders translucent smoked-glass
-  cards (`rgba(13, 17, 25, 0.72)`, `backdrop-filter: blur(18px) saturate(125%)`)
-  with architectural hairline `.hub-kicker` headers.
+  parallax + `[data-hub-parallax]` drift, and renders directional Nocturnal
+  Glass panels (`--panel-bg` gradient, `backdrop-filter: blur(18px)
+  saturate(125%)`, multi-layered `--panel-shadow` with `inset` specular top
+  highlights, machined dark-titanium `.touch-orbit` bezels, beveled concave icon
+  sockets, and polished pill/button gradients) with architectural hairline
+  `.hub-kicker` headers.
 
 ### Brand assets and Ble(e)p animation system
 
@@ -155,13 +179,15 @@ Screen 2 sequence stage and flows seamlessly into the transparent 4K stage
   and scripts cleanly.
 - `subpages.css`: shared dark soundstage stylesheet for `compatibility.html` and
   `404.html` with fixed `100lvh` `.subpage-backdrop`, `.subpage-stage-16x9`
-  (`108lvh`), `.subpage-scene-group`, softened `.subpage-scrim`, Nocturnal
-  Cinema Smoked Glass cards (`rgba(13, 17, 25, 0.72)`, `backdrop-filter:
-  blur(18px) saturate(125%)`, switching scrolling cards to crisp `rgba(13, 17,
-  25, 0.86)` without heavy blur on coarse/mobile viewports), architectural
-  hairline `.eyebrow` and `.section-kicker` headers, bar-free corner
-  navigation, cyan/violet/orange accents, WCAG AA evidence status badges, spring
-  reveals, and responsive card-row layout without harsh section dividers.
+  (`108lvh`), `.subpage-scene-group`, softened `.subpage-scrim`, matching
+  Nocturnal Glass panels (`--panel-bg` gradient, `backdrop-filter: blur(18px)
+  saturate(125%)`, `--panel-shadow` specular top highlights, switching scrolling
+  cards to `--panel-bg-mobile` without heavy blur on coarse/mobile viewports),
+  color-tinted `.status` gradients, recessed/orange `.filter-chip` pills,
+  architectural hairline `.eyebrow` and `.section-kicker` headers, bar-free
+  corner navigation, cyan/violet/orange accents, WCAG AA evidence status
+  badges, spring reveals, and responsive card-row layout without harsh section
+  dividers.
 - `subpages.js`: mobile menu toggle, dynamic footer year, 2.5D multi-plane
   scroll + fine-pointer parallax across desktop and mobile (`smoothstep`
   Scene `4` -> Scene `6` crossfade around `#notes-title` / `.compat-notes`,
@@ -224,7 +250,10 @@ Preserved `0.4.0` marketing/fallback assets and `ui_sim` captures remain under
 remain unchanged for static/OG/WebGL-fallback usage. A website redesign does not
 regenerate `downloads/bleep-instruction-manual.pdf`.
 
-Keep asset URLs versioned (`?v=YYYYMMDD-N`, currently `?v=20261213-4`)
+Keep asset URLs versioned (`?v=YYYYMMDD-N`, currently `styles.css?v=20261213-16`,
+`app.js?v=20261213-16`, `subpages.css?v=20261213-14`, `?v=20261213-11` on empty
+room plates, `?v=20261213-6` on sequence plates/masks/3D JS, and `?v=20261213-4`
+on shared subpage JS/assets)
 when changing CSS, JS, fonts, brand artwork, or geometry because `firebase.json`
 serves static assets with a one-week immutable cache
 (`max-age=604800,immutable`).
@@ -251,9 +280,10 @@ identifies equipment and does not imply manufacturer endorsement.
   mobile (`390x844`) with zero horizontal overflow, zero console/network errors,
   and strict Firebase CSP compliance.
 - Verify `#demo-sequence`, `#demo-hardware` (3D CAD mount/fallback, finishes,
-  rotate/reset, side-button press), `#demo-light` (CCT/RGB/Hue Wheel/Power),
-  `.scroll-cue`, `#site-toc-panel` (hover/click/keyboard + active section sync),
-  and `#faq` accordions directly on `index.html`.
+  rotate/reset, side-button press), `#demo-light` (Studio Key CCT/RGB/Hue
+  Wheel/Power + Shark Nano II Keys/Joystick/Settings/Run/Loop), `.scroll-cue`,
+  `#site-toc-panel` (hover/click/keyboard + active section sync), and `#faq`
+  accordions directly on `index.html`.
 - Verify `compatibility.html` filter chips, no-JS table fallback, contribution
   links, and deep links `#phone-pixel-evidence` and `#phones`.
 - Run repository checks (`python3 scripts/check_repository_artifacts.py`) and

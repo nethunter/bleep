@@ -46,7 +46,7 @@ function loadImage(name) {
     const image = new Image();
     image.onload = () => resolve(image);
     image.onerror = () => reject(new Error(`Screen unavailable: ${name}`));
-    image.src = new URL(`./assets/screens/${name}.png?v=20261213-4`, import.meta.url).href;
+    image.src = new URL(`./assets/screens/${name}.png?v=20261213-6`, import.meta.url).href;
   });
 }
 

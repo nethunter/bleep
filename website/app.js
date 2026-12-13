@@ -145,6 +145,20 @@ let syncSeqPanHook = null;
 const productHubEl = document.getElementById("product-hub");
 const stage16x9El = document.getElementById("stage-16x9");
 const demoSeqEl = document.getElementById("demo-sequence");
+const seqSettledStackEl = demoSeqEl?.querySelector(".seq-settled-stack") || null;
+const seqAssemblyEl = demoSeqEl?.querySelector(".seq-parallax-assembly") || null;
+const seqRoomWrapEl = demoSeqEl?.querySelector(".seq-room-wrap") || null;
+const seqRoomLitEl = demoSeqEl?.querySelector(".seq-room-bg-lit") || null;
+const seqPieceLightsEl = demoSeqEl?.querySelector(".seq-piece-lights") || null;
+const seqPieceCameraEl = demoSeqEl?.querySelector(".seq-piece-camera") || null;
+const seqPieceBleepEl = demoSeqEl?.querySelector(".seq-piece-bleep") || null;
+const seqPieceAudioEl = demoSeqEl?.querySelector(".seq-piece-audio") || null;
+const seqEdgeTopEl = demoSeqEl?.querySelector(".seq-edge-top") || null;
+const seqEdgeBottomEl = demoSeqEl?.querySelector(".seq-edge-bottom") || null;
+const seqHotspotAnchorEl = demoSeqEl?.querySelector(".seq-hotspot-anchor") || null;
+const seqPieceImgs = demoSeqEl
+  ? [...demoSeqEl.querySelectorAll("[data-seq-piece-img]")]
+  : [];
 let cachedTrackSpan = 1;
 let cachedDemoSeqTop = 1;
 let cachedDocScrollable = 1;
@@ -157,7 +171,7 @@ let cachedHubBands = [];
 let cachedTocMetrics = [];
 
 const smoothstep = (edge0, edge1, x) => {
-  const t = clamp01((x - edge0) / Math.max(1, edge1 - edge0));
+  const t = clamp01((x - edge0) / Math.max(1e-6, edge1 - edge0));
   return t * t * (3 - 2 * t);
 };
 
@@ -304,8 +318,8 @@ function renderHubSceneLayers(sceneId, hubT, px, py, motionScale) {
   }
 }
 
-function updateHubElementParallax(overHub) {
-  const active = overHub && canUsePointerParallax();
+function updateHubElementParallax() {
+  const active = canUsePointerParallax();
   if (!active) {
     hubParallaxEls.forEach((el) => {
       if (el.style.transform) el.style.transform = "";
@@ -361,11 +375,7 @@ function syncTocState(p, overHub) {
     }
   }
 
-  const desktopSection = !overHub
-    ? "cover"
-    : activeSection === "faq"
-      ? "contribute-build"
-      : activeSection;
+  const desktopSection = !overHub ? "cover" : activeSection;
 
   desktopTocItems.forEach((item) => {
     const match = item.dataset.tocSection === desktopSection;
@@ -387,6 +397,87 @@ function syncTocState(p, overHub) {
     item.classList.toggle("is-active", match);
     if (match) item.setAttribute("aria-current", "location");
     else item.removeAttribute("aria-current");
+  });
+}
+
+function updateStudioAssembly(reduced) {
+  if (!demoSeqEl || !seqSettledStackEl || !seqAssemblyEl) return;
+  const rel = clamp(
+    demoSeqEl.getBoundingClientRect().top / Math.max(1, cachedViewportH),
+    -1,
+    1,
+  );
+  const absRel = Math.abs(rel);
+
+  if (reduced || isScreenshot || absRel <= 0.008) {
+    seqSettledStackEl.style.opacity = "1";
+    seqAssemblyEl.style.visibility = "hidden";
+    seqAssemblyEl.style.opacity = "0";
+    demoSeqEl.classList.remove("is-assembling");
+    [
+      seqRoomWrapEl,
+      seqPieceLightsEl,
+      seqPieceCameraEl,
+      seqPieceBleepEl,
+      seqPieceAudioEl,
+    ].forEach((el) => {
+      if (!el) return;
+      el.style.transform = "";
+      el.style.opacity = "";
+    });
+    [seqEdgeTopEl, seqEdgeBottomEl, seqHotspotAnchorEl].forEach((el) => {
+      if (!el) return;
+      el.style.opacity = "";
+      el.style.transform = "";
+    });
+    return;
+  }
+
+  const moveT = smoothstep(0.06, 0.94, absRel);
+  const hScale = isPortraitMobile() ? 0.52 : 1;
+  const settledOpacity = 1 - smoothstep(0.01, 0.06, absRel);
+
+  seqSettledStackEl.style.opacity = settledOpacity.toFixed(3);
+  seqAssemblyEl.style.visibility = "visible";
+  seqAssemblyEl.style.opacity = "1";
+  demoSeqEl.classList.add("is-assembling");
+
+  if (seqRoomWrapEl) {
+    const roomTy = (rel >= 0 ? -3.5 : 3.5) * moveT;
+    seqRoomWrapEl.style.transform = `translate3d(0, ${roomTy.toFixed(2)}%, 0) scale(${(1 + moveT * 0.075).toFixed(4)})`;
+  }
+  if (seqPieceLightsEl) {
+    const ty = (rel >= 0 ? -22 : -18) * moveT;
+    const sc = 1 - moveT * (rel >= 0 ? 0.05 : 0.04);
+    seqPieceLightsEl.style.transform = `translate3d(0, ${ty.toFixed(2)}%, 0) scale(${sc.toFixed(4)})`;
+    seqPieceLightsEl.style.opacity = clamp(1 - moveT * 0.72, 0.25, 1).toFixed(3);
+  }
+  if (seqPieceCameraEl) {
+    const tx = (rel >= 0 ? -22 : -20) * moveT * hScale;
+    const ty = (rel >= 0 ? 13 : -9) * moveT;
+    const rot = (rel >= 0 ? -2 : -1.6) * moveT;
+    seqPieceCameraEl.style.transform = `translate3d(${tx.toFixed(2)}%, ${ty.toFixed(2)}%, 0) rotate(${rot.toFixed(2)}deg)`;
+    seqPieceCameraEl.style.opacity = clamp(1 - moveT * 0.68, 0.28, 1).toFixed(3);
+  }
+  if (seqPieceBleepEl) {
+    const ty = (rel >= 0 ? 22 : -17) * moveT;
+    const sc = 1 - moveT * (rel >= 0 ? 0.08 : 0.05);
+    seqPieceBleepEl.style.transform = `translate3d(0, ${ty.toFixed(2)}%, 0) scale(${sc.toFixed(4)})`;
+    seqPieceBleepEl.style.opacity = clamp(1 - moveT * 0.65, 0.3, 1).toFixed(3);
+  }
+  if (seqPieceAudioEl) {
+    const tx = (rel >= 0 ? 24 : 22) * moveT * hScale;
+    const ty = (rel >= 0 ? 10 : -8) * moveT;
+    const rot = (rel >= 0 ? 2 : 1.6) * moveT;
+    seqPieceAudioEl.style.transform = `translate3d(${tx.toFixed(2)}%, ${ty.toFixed(2)}%, 0) rotate(${rot.toFixed(2)}deg)`;
+    seqPieceAudioEl.style.opacity = clamp(1 - moveT * 0.68, 0.28, 1).toFixed(3);
+  }
+
+  const hudT = 1 - smoothstep(0.05, 0.36, absRel);
+  const hudOpacity = hudT.toFixed(3);
+  [seqEdgeTopEl, seqEdgeBottomEl, seqHotspotAnchorEl].forEach((el) => {
+    if (!el) return;
+    el.style.opacity = hudOpacity;
   });
 }
 
@@ -424,7 +515,8 @@ function renderStage(p) {
   }
 
   syncTocState(p, overHub);
-  updateHubElementParallax(overHub);
+  updateHubElementParallax();
+  updateStudioAssembly(reduced);
 
   if (overHub) {
     const hubVeilT = clamp01(
@@ -529,41 +621,155 @@ function renderStage(p) {
   });
 }
 
+const SNAP_SECTION_IDS = [
+  "scroll-track",
+  "demo-sequence",
+  "demo-hardware",
+  "demo-light",
+  "problem-solution",
+  "supported-gear",
+  "contribute-build",
+  "faq",
+];
+const MAX_IDLE_SNAP_PX = 470;
+const MAX_IDLE_SNAP_RATIO = 0.495;
+
+let userScrolling = false;
+let lastScrollDir = 1;
+let lastObservedScrollY = window.scrollY;
+let settleTimer = 0;
+let settleRaf1 = 0;
+let settleRaf2 = 0;
+let suppressSettleUntil = 0;
+
+function clearSettleTimers() {
+  window.clearTimeout(settleTimer);
+  if (settleRaf1) window.cancelAnimationFrame(settleRaf1);
+  if (settleRaf2) window.cancelAnimationFrame(settleRaf2);
+  settleRaf1 = 0;
+  settleRaf2 = 0;
+}
+
+function suppressAutoSettle(ms = 900) {
+  clearSettleTimers();
+  userScrolling = false;
+  suppressSettleUntil = performance.now() + ms;
+}
+
+function performDirectionalSettle() {
+  if (
+    !userScrolling ||
+    isScreenshot ||
+    isReducedMotion() ||
+    performance.now() < suppressSettleUntil
+  ) {
+    userScrolling = false;
+    return;
+  }
+  const yCheck = window.scrollY;
+  settleRaf1 = window.requestAnimationFrame(() => {
+    settleRaf1 = 0;
+    settleRaf2 = window.requestAnimationFrame(() => {
+      settleRaf2 = 0;
+      if (Math.abs(window.scrollY - yCheck) >= 0.5) {
+        scheduleIdleSettle();
+        return;
+      }
+      userScrolling = false;
+      const y = window.scrollY;
+      const vh = Math.max(1, cachedViewportH);
+
+      // Let user read freely inside the interior of any section taller than the viewport
+      for (const id of SNAP_SECTION_IDS) {
+        const el = document.getElementById(id);
+        if (!el || el.offsetHeight <= vh + 40) continue;
+        const secTop = Math.round(el.getBoundingClientRect().top + y);
+        const secBottom = secTop + el.offsetHeight;
+        if (y > secTop + 20 && y + vh < secBottom - 20) return;
+      }
+
+      const rawStops = [];
+      for (const id of SNAP_SECTION_IDS) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        rawStops.push(Math.max(0, Math.round(el.getBoundingClientRect().top + y)));
+      }
+      rawStops.push(Math.max(0, Math.round(cachedDocScrollable)));
+      rawStops.sort((a, b) => a - b);
+
+      const stops = [];
+      for (const s of rawStops) {
+        if (!stops.length || s - stops[stops.length - 1] > 2) {
+          stops.push(s);
+        }
+      }
+      if (stops.length < 2) return;
+
+      let prevTop = stops[0];
+      let nextTop = stops[stops.length - 1];
+      for (let i = 0; i < stops.length - 1; i++) {
+        if (y >= stops[i] && y <= stops[i + 1]) {
+          prevTop = stops[i];
+          nextTop = stops[i + 1];
+          break;
+        }
+      }
+      const gap = nextTop - prevTop;
+      const distPrev = y - prevTop;
+      const distNext = nextTop - y;
+      const nearestDist = Math.min(distPrev, distNext);
+      const maxDist = Math.min(MAX_IDLE_SNAP_PX, gap * MAX_IDLE_SNAP_RATIO);
+      if (gap <= 20 || nearestDist <= 3 || nearestDist > maxDist) return;
+
+      const targetTop = distNext <= distPrev ? nextTop : prevTop;
+      suppressAutoSettle(500);
+      window.scrollTo({
+        top: Math.max(0, Math.round(targetTop)),
+        behavior: "smooth",
+      });
+    });
+  });
+}
+
+function scheduleIdleSettle() {
+  clearSettleTimers();
+  if (
+    !userScrolling ||
+    isScreenshot ||
+    isReducedMotion() ||
+    performance.now() < suppressSettleUntil
+  ) {
+    return;
+  }
+  settleTimer = window.setTimeout(performDirectionalSettle, 150);
+}
+
+function renderScrollNow() {
+  currentP = readScrollProgress();
+  renderStage(currentP);
+}
+
 function scheduleRender() {
   if (rafId) return;
   rafId = window.requestAnimationFrame(() => {
     rafId = 0;
     let needsMore = false;
-    const targetP = readScrollProgress();
+    currentP = readScrollProgress();
 
-    if (isScreenshot || isReducedMotion() || !finePointerMedia.matches) {
-      currentP = targetP;
-      pointerState.x = 0;
-      pointerState.y = 0;
-    } else {
-      const dp = targetP - currentP;
-      if (Math.abs(dp) > 0.00025) {
-        currentP += dp * 0.24;
+    if (canUsePointerParallax()) {
+      const dx = pointerState.targetX - pointerState.x;
+      const dy = pointerState.targetY - pointerState.y;
+      if (Math.abs(dx) > 0.002 || Math.abs(dy) > 0.002) {
+        pointerState.x += dx * 0.12;
+        pointerState.y += dy * 0.12;
         needsMore = true;
       } else {
-        currentP = targetP;
+        pointerState.x = pointerState.targetX;
+        pointerState.y = pointerState.targetY;
       }
-
-      if (canUsePointerParallax()) {
-        const dx = pointerState.targetX - pointerState.x;
-        const dy = pointerState.targetY - pointerState.y;
-        if (Math.abs(dx) > 0.002 || Math.abs(dy) > 0.002) {
-          pointerState.x += dx * 0.12;
-          pointerState.y += dy * 0.12;
-          needsMore = true;
-        } else {
-          pointerState.x = pointerState.targetX;
-          pointerState.y = pointerState.targetY;
-        }
-      } else {
-        pointerState.x = 0;
-        pointerState.y = 0;
-      }
+    } else {
+      pointerState.x = 0;
+      pointerState.y = 0;
     }
 
     renderStage(currentP);
@@ -571,7 +777,74 @@ function scheduleRender() {
   });
 }
 
-window.addEventListener("scroll", scheduleRender, { passive: true });
+window.addEventListener(
+  "wheel",
+  (event) => {
+    if (isScreenshot || isReducedMotion()) return;
+    if (performance.now() < suppressSettleUntil) return;
+    userScrolling = true;
+    if (Math.abs(event.deltaY) > 0) {
+      lastScrollDir = event.deltaY > 0 ? 1 : -1;
+    }
+    scheduleIdleSettle();
+  },
+  { passive: true },
+);
+
+window.addEventListener(
+  "touchstart",
+  () => {
+    if (isScreenshot || isReducedMotion()) return;
+    userScrolling = true;
+    clearSettleTimers();
+  },
+  { passive: true },
+);
+
+window.addEventListener(
+  "touchmove",
+  () => {
+    if (isScreenshot || isReducedMotion()) return;
+    userScrolling = true;
+    clearSettleTimers();
+  },
+  { passive: true },
+);
+
+window.addEventListener("keydown", (event) => {
+  if (isScreenshot || isReducedMotion()) return;
+  if (
+    event.key === "ArrowDown" ||
+    event.key === "PageDown" ||
+    event.key === " "
+  ) {
+    lastScrollDir = 1;
+    userScrolling = true;
+    clearSettleTimers();
+  } else if (event.key === "ArrowUp" || event.key === "PageUp") {
+    lastScrollDir = -1;
+    userScrolling = true;
+    clearSettleTimers();
+  }
+});
+
+window.addEventListener(
+  "scroll",
+  () => {
+    const sy = window.scrollY;
+    if (sy !== lastObservedScrollY) {
+      lastScrollDir = sy > lastObservedScrollY ? 1 : -1;
+      lastObservedScrollY = sy;
+    }
+    renderScrollNow();
+    scheduleIdleSettle();
+  },
+  { passive: true },
+);
+
+if ("onscrollend" in window) {
+  window.addEventListener("scrollend", scheduleIdleSettle, { passive: true });
+}
 window.addEventListener(
   "resize",
   () => {
@@ -621,6 +894,7 @@ window.addEventListener(
 
 document.querySelectorAll("[data-scroll-top]").forEach((btn) => {
   btn.addEventListener("click", () => {
+    suppressAutoSettle(900);
     window.scrollTo({
       top: 0,
       behavior: isReducedMotion() || isScreenshot ? "auto" : "smooth",
@@ -633,6 +907,7 @@ if (scrollCueEl) {
     const targetTop = demoSeqEl
       ? Math.round(demoSeqEl.getBoundingClientRect().top + window.scrollY)
       : Math.round(cachedDemoSeqTop);
+    suppressAutoSettle(900);
     window.scrollTo({
       top: targetTop,
       behavior: isReducedMotion() || isScreenshot ? "auto" : "smooth",
@@ -645,6 +920,7 @@ document.querySelectorAll("[data-scroll-p]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const pTarget = clamp01(Number(btn.dataset.scrollP));
     const yTarget = Math.round(pTarget * cachedDemoSeqTop);
+    suppressAutoSettle(900);
     window.scrollTo({
       top: yTarget,
       behavior: isReducedMotion() || isScreenshot ? "auto" : "smooth",
@@ -714,6 +990,7 @@ if (tocWrapEl && tocToggleEl && tocPanelEl) {
       const yTarget = Math.round(pTarget * cachedDemoSeqTop);
       const longJump = Math.abs(window.scrollY - yTarget) > window.innerHeight * 2;
       closeToc();
+      suppressAutoSettle(900);
       window.scrollTo({
         top: yTarget,
         behavior: isReducedMotion() || isScreenshot || longJump ? "auto" : "smooth",
@@ -738,6 +1015,7 @@ document.querySelectorAll('a[href^="#"]').forEach((link) => {
     const distance = Math.abs(targetTop - window.scrollY);
     const instant =
       isReducedMotion() || isScreenshot || distance > window.innerHeight * 2;
+    suppressAutoSettle(900);
     window.scrollTo({
       top: Math.max(0, Math.round(targetTop)),
       behavior: instant ? "auto" : "smooth",
@@ -768,7 +1046,7 @@ if (arriveEls.length) {
           arriveObserver.unobserve(entry.target);
         });
       },
-      { rootMargin: "0px 0px -8% 0px", threshold: 0.06 },
+      { rootMargin: "0px 0px 8% 0px", threshold: 0.01 },
     );
     arriveEls.forEach((el) => arriveObserver.observe(el));
   }
@@ -780,7 +1058,7 @@ let mountProductPromise = null;
 function ensureProductMounted() {
   if (!modelWrap || navigator.connection?.saveData) return;
   if (mountProductPromise) return;
-  mountProductPromise = import("./product-model.js?v=20261213-4")
+  mountProductPromise = import("./product-model.js?v=20261213-6")
     .then((mod) => mod.mountProduct(modelWrap))
     .catch(() => {
       const ctrl = document.querySelector("[data-model-controls]");
@@ -889,6 +1167,11 @@ if (demo) {
   const showStep = (value, statusOverride = "") => {
     step = value;
     demo.dataset.step = String(value);
+    const stepSrc = `assets/sequence/seq-step-${value}.webp?v=20261213-6`;
+    seqPieceImgs.forEach((img) => {
+      if (img.getAttribute("src") !== stepSrc) img.src = stepSrc;
+    });
+    seqRoomLitEl?.classList.toggle("is-lit", value > 0);
     steps.forEach((el) =>
       el.setAttribute(
         "aria-pressed",
@@ -1194,6 +1477,533 @@ if (lightPlayground) {
   renderLight();
 }
 
+// Interactive 240x240 Shark Nano II Motion Screen playground
+const motionPlayground = document.querySelector("[data-motion-playground]");
+if (motionPlayground) {
+  const SLOT_ORDER = ["A", "B", "C", "F"];
+  const mState = {
+    view: "keys",
+    pos: 76,
+    activeSlot: null,
+    running: false,
+    holdingSec: 0,
+    loop: true,
+    direction: 1,
+    modal: null,
+    editingSlot: "C",
+    joyCandidate: 32,
+    joyX: 0,
+    joyY: 0,
+    slots: {
+      A: { saved: true, pos: 12, speed: 50, hold: 0, startPoint: true },
+      B: { saved: false, pos: 32, speed: 50, hold: 3, startPoint: false },
+      C: { saved: true, pos: 48, speed: 40, hold: 4, startPoint: false },
+      F: { saved: true, pos: 88, speed: 55, hold: 7, startPoint: false },
+    },
+  };
+
+  const orbitEl = motionPlayground.querySelector("[data-motion-orbit]");
+  const keysView = motionPlayground.querySelector('[data-motion-view="keys"]');
+  const runView = motionPlayground.querySelector('[data-motion-view="run"]');
+  const headerTitleEl = motionPlayground.querySelector(
+    "[data-motion-header-title]",
+  );
+  const runTitleEl = motionPlayground.querySelector("[data-motion-run-title]");
+  const runBarEl = motionPlayground.querySelector("[data-motion-run-bar]");
+  const runStatusEl = motionPlayground.querySelector(
+    "[data-motion-run-status]",
+  );
+  const runBtn = motionPlayground.querySelector("[data-motion-run-btn]");
+  const loopBtn = motionPlayground.querySelector("[data-motion-loop]");
+  const dirBtn = motionPlayground.querySelector("[data-motion-dir]");
+  const viewPills = [
+    ...motionPlayground.querySelectorAll("[data-motion-mode]"),
+  ];
+  const viewBackBtns = [
+    ...motionPlayground.querySelectorAll("[data-motion-view-toggle]"),
+  ];
+  const settingsModal = motionPlayground.querySelector(
+    '[data-motion-modal="settings"]',
+  );
+  const settingsTitleEl = settingsModal?.querySelector("[data-settings-title]");
+  const settingsSubEl = settingsModal?.querySelector("[data-settings-sub]");
+  const settingsSpeedInput = settingsModal?.querySelector(
+    "[data-settings-speed]",
+  );
+  const settingsSpeedOut = settingsModal?.querySelector(
+    "[data-settings-speed-out]",
+  );
+  const settingsHoldOut = settingsModal?.querySelector(
+    "[data-settings-hold-out]",
+  );
+  const settingsHoldDec = settingsModal?.querySelector(
+    "[data-settings-hold-dec]",
+  );
+  const settingsHoldInc = settingsModal?.querySelector(
+    "[data-settings-hold-inc]",
+  );
+  const settingsDeleteBtn = settingsModal?.querySelector(
+    "[data-settings-delete]",
+  );
+  const settingsDoneBtn = settingsModal?.querySelector("[data-settings-done]");
+
+  const joyModal = motionPlayground.querySelector(
+    '[data-motion-modal="joystick"]',
+  );
+  const joyTitleEl = joyModal?.querySelector("[data-joy-title]");
+  const joySubEl = joyModal?.querySelector("[data-joy-sub]");
+  const joyPad = joyModal?.querySelector("[data-joy-pad]");
+  const joyCancelBtn = joyModal?.querySelector("[data-joy-cancel]");
+  const joySaveBtn = joyModal?.querySelector("[data-joy-save]");
+  const announceEl = motionPlayground.querySelector(
+    "[data-motion-announcement]",
+  );
+
+  let animRaf = 0;
+  let holdTimer = 0;
+
+  const stopMotionTimers = () => {
+    if (animRaf) {
+      window.cancelAnimationFrame(animRaf);
+      animRaf = 0;
+    }
+    window.clearTimeout(holdTimer);
+    holdTimer = 0;
+  };
+
+  const renderMotion = () => {
+    const posRound = Math.round(mState.pos);
+    const previewPos =
+      mState.modal === "joystick" ? mState.joyCandidate : mState.pos;
+
+    if (keysView) keysView.hidden = mState.view !== "keys";
+    if (runView) runView.hidden = mState.view !== "run";
+    viewPills.forEach((pill) => {
+      const match = pill.dataset.motionMode === mState.view;
+      pill.classList.toggle("is-active", match);
+      pill.setAttribute("aria-pressed", String(match));
+    });
+
+    if (headerTitleEl) headerTitleEl.textContent = `Keys ${posRound}%`;
+    if (runTitleEl) runTitleEl.textContent = `Run ${posRound}%`;
+    if (runBarEl) runBarEl.style.setProperty("--run-pct", `${posRound}%`);
+    if (runStatusEl) {
+      runStatusEl.textContent = mState.running
+        ? mState.holdingSec > 0
+          ? `hold ${mState.holdingSec}s · ${posRound}%`
+          : `running ${posRound}%`
+        : `idle ${posRound}%`;
+    }
+    if (runBtn) {
+      runBtn.textContent = mState.running ? "Running" : "Standby";
+      runBtn.classList.toggle("is-running", mState.running);
+      runBtn.setAttribute("aria-pressed", String(mState.running));
+    }
+    orbitEl?.classList.toggle("is-running", mState.running);
+
+    if (loopBtn) {
+      loopBtn.textContent = mState.loop ? "Loop on" : "Loop off";
+      loopBtn.classList.toggle("is-on", mState.loop);
+      loopBtn.setAttribute("aria-pressed", String(mState.loop));
+    }
+    if (dirBtn) {
+      const rev = mState.direction < 0;
+      dirBtn.textContent = rev ? "Reverse" : "Forward";
+      dirBtn.classList.toggle("is-on", rev);
+      dirBtn.setAttribute("aria-pressed", String(rev));
+    }
+
+    motionPlayground.style.setProperty(
+      "--carriage-pct",
+      `${previewPos.toFixed(1)}%`,
+    );
+
+    SLOT_ORDER.forEach((slotKey) => {
+      const slot = mState.slots[slotKey];
+      const keyBtn = motionPlayground.querySelector(
+        `[data-motion-key="${slotKey}"]`,
+      );
+      const metaEl = motionPlayground.querySelector(
+        `[data-motion-meta="${slotKey}"]`,
+      );
+      const gearBtn = motionPlayground.querySelector(
+        `[data-motion-gear="${slotKey}"]`,
+      );
+      const stopMarker = motionPlayground.querySelector(
+        `[data-motion-stop="${slotKey}"]`,
+      );
+
+      if (keyBtn && metaEl) {
+        keyBtn.classList.toggle("is-saved", slot.saved);
+        keyBtn.classList.toggle(
+          "is-active",
+          slot.saved && mState.activeSlot === slotKey,
+        );
+        if (slot.saved) {
+          metaEl.textContent = slot.startPoint
+            ? "Start point"
+            : `${slot.speed}% | ${slot.hold}s`;
+          keyBtn.setAttribute(
+            "aria-label",
+            slot.startPoint
+              ? `Keypoint ${slotKey}, Start point`
+              : `Keypoint ${slotKey}, ${slot.speed}% speed, ${slot.hold}s hold`,
+          );
+        } else {
+          metaEl.textContent = "+ Add position";
+          keyBtn.setAttribute(
+            "aria-label",
+            `Add position for keypoint ${slotKey}`,
+          );
+        }
+      }
+      if (gearBtn) gearBtn.hidden = !slot.saved;
+      if (stopMarker) {
+        stopMarker.hidden = !slot.saved;
+        stopMarker.style.setProperty("--stop-pct", `${slot.pos}%`);
+      }
+    });
+
+    if (settingsModal) {
+      settingsModal.hidden = mState.modal !== "settings";
+      const slot = mState.slots[mState.editingSlot];
+      if (slot && mState.modal === "settings") {
+        if (settingsTitleEl) {
+          settingsTitleEl.textContent = `${mState.editingSlot} Settings`;
+        }
+        if (settingsSubEl) {
+          settingsSubEl.textContent = slot.startPoint
+            ? "start point"
+            : "configured";
+        }
+        if (settingsSpeedInput) {
+          settingsSpeedInput.value = String(slot.speed);
+          const pct =
+            ((slot.speed - Number(settingsSpeedInput.min)) /
+              (Number(settingsSpeedInput.max) - Number(settingsSpeedInput.min))) *
+            100;
+          settingsSpeedInput.style.setProperty("--pct", `${pct.toFixed(2)}%`);
+        }
+        if (settingsSpeedOut) settingsSpeedOut.textContent = `${slot.speed}%`;
+        if (settingsHoldOut) settingsHoldOut.textContent = `${slot.hold} s`;
+        if (settingsHoldDec) settingsHoldDec.disabled = slot.hold <= 0;
+        if (settingsHoldInc) settingsHoldInc.disabled = slot.hold >= 15;
+        if (settingsDeleteBtn) settingsDeleteBtn.hidden = slot.startPoint;
+      }
+    }
+
+    if (joyModal) {
+      joyModal.hidden = mState.modal !== "joystick";
+      if (mState.modal === "joystick") {
+        if (joyTitleEl) {
+          joyTitleEl.textContent = `Set ${mState.editingSlot} Joystick`;
+        }
+        if (joySubEl) {
+          joySubEl.textContent = `Drag, then save · ${Math.round(mState.joyCandidate)}%`;
+        }
+        if (joyPad) {
+          joyPad.setAttribute(
+            "aria-valuenow",
+            String(Math.round(mState.joyCandidate)),
+          );
+          joyPad.style.setProperty("--jx", `${mState.joyX.toFixed(1)}px`);
+          joyPad.style.setProperty("--jy", `${mState.joyY.toFixed(1)}px`);
+        }
+      }
+    }
+  };
+
+  const animateCarriageTo = (targetPos, speedPct = 60, onComplete) => {
+    stopMotionTimers();
+    const startPos = mState.pos;
+    const dist = Math.abs(targetPos - startPos);
+    if (isReducedMotion() || isScreenshot || dist < 0.5) {
+      mState.pos = targetPos;
+      renderMotion();
+      onComplete?.();
+      return;
+    }
+    const rate = 22 + (speedPct / 100) * 68;
+    const durationMs = Math.max(220, (dist / rate) * 1000);
+    const t0 = performance.now();
+    const tick = (now) => {
+      const rawT = clamp01((now - t0) / durationMs);
+      const eased = 0.5 - 0.5 * Math.cos(Math.PI * rawT);
+      mState.pos = startPos + (targetPos - startPos) * eased;
+      renderMotion();
+      if (rawT < 1) {
+        animRaf = window.requestAnimationFrame(tick);
+      } else {
+        animRaf = 0;
+        mState.pos = targetPos;
+        renderMotion();
+        onComplete?.();
+      }
+    };
+    animRaf = window.requestAnimationFrame(tick);
+  };
+
+  const stopRun = () => {
+    stopMotionTimers();
+    mState.running = false;
+    mState.holdingSec = 0;
+    renderMotion();
+  };
+
+  const getActiveSequenceKeys = () => {
+    const ordered =
+      mState.direction >= 0 ? SLOT_ORDER : [...SLOT_ORDER].reverse();
+    return ordered.filter((k) => mState.slots[k].saved);
+  };
+
+  const stepRunCycle = (keys, idx) => {
+    if (!mState.running) return;
+    if (!keys.length) {
+      stopRun();
+      return;
+    }
+    if (idx >= keys.length) {
+      if (mState.loop) {
+        stepRunCycle(getActiveSequenceKeys(), 0);
+      } else {
+        stopRun();
+        if (announceEl) announceEl.textContent = "Slider sequence complete.";
+      }
+      return;
+    }
+    const slotKey = keys[idx];
+    const slot = mState.slots[slotKey];
+    mState.activeSlot = slotKey;
+    mState.holdingSec = 0;
+    animateCarriageTo(slot.pos, slot.speed, () => {
+      if (!mState.running) return;
+      const nextStep = () => {
+        if (!mState.running) return;
+        mState.holdingSec = 0;
+        stepRunCycle(getActiveSequenceKeys(), idx + 1);
+      };
+      if (slot.hold > 0 && !isReducedMotion() && !isScreenshot) {
+        mState.holdingSec = slot.hold;
+        renderMotion();
+        holdTimer = window.setTimeout(
+          nextStep,
+          Math.min(1800, slot.hold * 280),
+        );
+      } else {
+        holdTimer = window.setTimeout(
+          nextStep,
+          isReducedMotion() || isScreenshot ? 120 : 220,
+        );
+      }
+    });
+  };
+
+  const startRun = () => {
+    stopMotionTimers();
+    mState.running = true;
+    mState.holdingSec = 0;
+    mState.view = "run";
+    renderMotion();
+    if (announceEl) announceEl.textContent = "Slider running saved keypoints.";
+    const keys = getActiveSequenceKeys();
+    const startIdx =
+      keys.length > 1 && Math.abs(mState.pos - mState.slots[keys[0]].pos) < 1
+        ? 1
+        : 0;
+    stepRunCycle(keys, startIdx);
+  };
+
+  viewPills.forEach((pill) =>
+    pill.addEventListener("click", () => {
+      mState.modal = null;
+      mState.view = pill.dataset.motionMode === "run" ? "run" : "keys";
+      renderMotion();
+    }),
+  );
+
+  viewBackBtns.forEach((btn) =>
+    btn.addEventListener("click", () => {
+      mState.modal = null;
+      mState.view = mState.view === "keys" ? "run" : "keys";
+      renderMotion();
+    }),
+  );
+
+  SLOT_ORDER.forEach((slotKey) => {
+    const keyBtn = motionPlayground.querySelector(
+      `[data-motion-key="${slotKey}"]`,
+    );
+    const gearBtn = motionPlayground.querySelector(
+      `[data-motion-gear="${slotKey}"]`,
+    );
+
+    keyBtn?.addEventListener("click", () => {
+      const slot = mState.slots[slotKey];
+      if (!slot.saved) {
+        stopRun();
+        mState.editingSlot = slotKey;
+        mState.joyCandidate = slot.pos;
+        mState.joyX = 0;
+        mState.joyY = 0;
+        mState.modal = "joystick";
+        renderMotion();
+        return;
+      }
+      stopRun();
+      mState.activeSlot = slotKey;
+      animateCarriageTo(slot.pos, slot.speed);
+      if (announceEl) {
+        announceEl.textContent = `Moving slider to keypoint ${slotKey} at ${slot.pos}%.`;
+      }
+    });
+
+    gearBtn?.addEventListener("click", () => {
+      stopRun();
+      mState.editingSlot = slotKey;
+      mState.modal = "settings";
+      renderMotion();
+    });
+  });
+
+  settingsSpeedInput?.addEventListener("input", () => {
+    const slot = mState.slots[mState.editingSlot];
+    if (!slot) return;
+    slot.speed = Number(settingsSpeedInput.value);
+    renderMotion();
+  });
+
+  settingsHoldDec?.addEventListener("click", () => {
+    const slot = mState.slots[mState.editingSlot];
+    if (!slot) return;
+    slot.hold = Math.max(0, slot.hold - 1);
+    renderMotion();
+  });
+
+  settingsHoldInc?.addEventListener("click", () => {
+    const slot = mState.slots[mState.editingSlot];
+    if (!slot) return;
+    slot.hold = Math.min(15, slot.hold + 1);
+    renderMotion();
+  });
+
+  settingsDeleteBtn?.addEventListener("click", () => {
+    const slot = mState.slots[mState.editingSlot];
+    if (!slot || slot.startPoint) return;
+    slot.saved = false;
+    if (mState.activeSlot === mState.editingSlot) mState.activeSlot = null;
+    mState.modal = null;
+    renderMotion();
+    if (announceEl) {
+      announceEl.textContent = `Cleared keypoint ${mState.editingSlot}.`;
+    }
+  });
+
+  settingsDoneBtn?.addEventListener("click", () => {
+    mState.modal = null;
+    renderMotion();
+  });
+
+  if (joyPad) {
+    let draggingJoy = false;
+    const updateJoyFromPointer = (event) => {
+      const rect = joyPad.getBoundingClientRect();
+      const maxR = rect.width * 0.32;
+      const dx = event.clientX - (rect.left + rect.width / 2);
+      const dy = event.clientY - (rect.top + rect.height / 2);
+      const dist = Math.hypot(dx, dy);
+      const scale = dist > maxR && dist > 0 ? maxR / dist : 1;
+      const clampedX = dx * scale;
+      const clampedY = dy * scale;
+      mState.joyX = (clampedX / Math.max(1, rect.width)) * 96;
+      mState.joyY = (clampedY / Math.max(1, rect.height)) * 96;
+      const deltaPct = (clampedX / Math.max(1, maxR)) * 50;
+      mState.joyCandidate = clamp(
+        Math.round(50 + deltaPct),
+        0,
+        100,
+      );
+      renderMotion();
+    };
+
+    joyPad.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      draggingJoy = true;
+      joyPad.setPointerCapture(event.pointerId);
+      updateJoyFromPointer(event);
+    });
+    joyPad.addEventListener("pointermove", (event) => {
+      if (draggingJoy) updateJoyFromPointer(event);
+    });
+    ["pointerup", "pointercancel", "lostpointercapture"].forEach((evName) =>
+      joyPad.addEventListener(evName, () => {
+        draggingJoy = false;
+        mState.joyX = 0;
+        mState.joyY = 0;
+        renderMotion();
+      }),
+    );
+    joyPad.addEventListener("keydown", (event) => {
+      const step = event.shiftKey ? 10 : 4;
+      if (event.key === "ArrowRight" || event.key === "ArrowUp") {
+        event.preventDefault();
+        mState.joyCandidate = clamp(mState.joyCandidate + step, 0, 100);
+        renderMotion();
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
+        event.preventDefault();
+        mState.joyCandidate = clamp(mState.joyCandidate - step, 0, 100);
+        renderMotion();
+      }
+    });
+  }
+
+  joyCancelBtn?.addEventListener("click", () => {
+    mState.modal = null;
+    renderMotion();
+  });
+
+  joySaveBtn?.addEventListener("click", () => {
+    const slot = mState.slots[mState.editingSlot];
+    if (slot) {
+      slot.saved = true;
+      slot.pos = Math.round(mState.joyCandidate);
+      mState.activeSlot = mState.editingSlot;
+      mState.pos = slot.pos;
+    }
+    mState.modal = null;
+    renderMotion();
+    if (announceEl) {
+      announceEl.textContent = `Saved keypoint ${mState.editingSlot} at ${Math.round(mState.joyCandidate)}%.`;
+    }
+  });
+
+  runBtn?.addEventListener("click", () => {
+    if (mState.running) stopRun();
+    else startRun();
+  });
+
+  loopBtn?.addEventListener("click", () => {
+    mState.loop = !mState.loop;
+    renderMotion();
+  });
+
+  dirBtn?.addEventListener("click", () => {
+    mState.direction = mState.direction >= 0 ? -1 : 1;
+    renderMotion();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && mState.running) stopRun();
+  });
+  new IntersectionObserver(
+    (entries) => {
+      if (!entries[0].isIntersecting && mState.running) stopRun();
+    },
+    { threshold: 0 },
+  ).observe(motionPlayground);
+
+  renderMotion();
+}
+
 // Compatibility matrix search handoff (navigates to compatibility.html?q=...)
 const compatJumpInput = document.querySelector("[data-compat-jump-input]");
 const compatJumpBtn = document.querySelector("[data-compat-jump-btn]");
@@ -1248,7 +2058,11 @@ function warmDecodeRemainingLayers() {
     "s6-mid",
     "s6-near",
   ];
-  const seqIllusQueue = [...document.querySelectorAll('.seq-illus[decoding="async"]')];
+  const seqIllusQueue = [
+    ...document.querySelectorAll(
+      '.seq-illus[decoding="async"], .seq-room-bg[decoding="async"], .seq-piece-img[decoding="async"]',
+    ),
+  ];
   const queue = [
     ...seqIllusQueue,
     ...priority.map((name) => layers.get(name)).filter(Boolean),

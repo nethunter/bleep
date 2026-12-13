@@ -185,7 +185,7 @@ export async function mountProduct(wrap) {
     socketMouth.rotation.y = -Math.PI / 2;
     addMesh(new THREE.BoxGeometry(0.18, 6.2, 0.5), charcoal, -18.02, 0, -4.18);
     const texture = await new THREE.TextureLoader().loadAsync(
-      new URL("./assets/ui-sequence.png?v=20261213-4", import.meta.url).href,
+      new URL("./assets/ui-sequence.png?v=20261213-6", import.meta.url).href,
     );
     texture.colorSpace = THREE.SRGBColorSpace;
     resources.add(texture);
@@ -483,7 +483,7 @@ export async function mountProduct(wrap) {
     // Keep the static screen if the optional tour or its captures are unavailable.
     try {
       const { createScreenTour } = await import(
-        "./screen-tour.js?v=20261213-4"
+        "./screen-tour.js?v=20261213-6"
       );
       let tourTexture;
       screenTour = await createScreenTour(() => {
