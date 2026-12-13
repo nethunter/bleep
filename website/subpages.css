@@ -1,6 +1,6 @@
 :root {
   --bg-canvas: #0b0e13;
-  --bg-elevated: rgba(13, 17, 25, 0.76);
+  --bg-elevated: rgba(13, 17, 25, 0.72);
   --bg-elevated-solid: #12161f;
   --bg-card: rgba(20, 26, 38, 0.78);
   --bg-card-hover: rgba(28, 36, 52, 0.88);
@@ -67,7 +67,7 @@ body::-webkit-scrollbar {
   display: none;
 }
 
-/* Fixed 4K nocturnal cinema backdrop */
+/* Fixed 4K nocturnal cinema 2.5D parallax backdrop */
 .subpage-backdrop {
   position: fixed;
   top: 0;
@@ -82,32 +82,40 @@ body::-webkit-scrollbar {
   contain: layout style paint;
 }
 
-.subpage-layer {
+.subpage-stage-16x9 {
   position: absolute;
   left: 50%;
   top: 50%;
+  transform: translate(-50%, -50%);
   width: max(108vw, calc(108lvh * 16 / 9));
   height: max(108lvh, calc(108vw * 9 / 16));
+  overflow: hidden;
+}
+
+.subpage-scene-group {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+  contain: layout style paint;
+}
+
+.subpage-scene-group.is-active {
+  visibility: visible;
+}
+
+.subpage-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
-  transform: translate3d(
-    calc(-50% + var(--px, 0px)),
-    calc(-50% + var(--py, 0px)),
-    0
-  );
-  will-change: transform;
+  pointer-events: none;
   user-select: none;
 }
 
-.subpage-layer-scene {
-  opacity: 0.92;
-}
-
-.subpage-layer-mid {
-  opacity: 0.96;
-}
-
-.subpage-layer-near {
-  opacity: 0.96;
+.subpage-scene-group.is-active .subpage-layer {
+  will-change: transform;
 }
 
 .subpage-scrim {
@@ -126,9 +134,9 @@ body::-webkit-scrollbar {
     ),
     linear-gradient(
       180deg,
-      rgba(11, 14, 19, 0.56) 0%,
-      rgba(11, 14, 19, 0.46) 42%,
-      rgba(11, 14, 19, 0.68) 100%
+      rgba(11, 14, 19, 0.52) 0%,
+      rgba(11, 14, 19, 0.42) 42%,
+      rgba(11, 14, 19, 0.64) 100%
     );
 }
 
@@ -363,25 +371,35 @@ html.js-reveal .reveal.is-visible {
   padding: clamp(24px, 4vw, 52px) var(--pad-x) clamp(64px, 8vw, 112px);
 }
 
-.eyebrow {
-  display: inline-flex;
+.eyebrow,
+.section-kicker {
+  display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 0.72rem;
   font-weight: 500;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: var(--cyan);
+  color: var(--ink-secondary);
 }
 
-.live-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+.eyebrow::before,
+.section-kicker::before {
+  content: "";
+  width: 28px;
+  height: 1px;
   background: var(--accent-orange);
-  box-shadow: 0 0 0 3px rgba(240, 104, 56, 0.22);
   flex: none;
+}
+
+.eyebrow::after,
+.section-kicker::after {
+  content: "";
+  flex: 1 1 48px;
+  max-width: 180px;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(244, 239, 230, 0.24), transparent);
 }
 
 .button {
@@ -523,12 +541,6 @@ html.js-reveal .reveal.is-visible {
 }
 
 .section-kicker {
-  font-family: var(--mono);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--violet);
   margin-bottom: 12px;
 }
 
@@ -646,20 +658,20 @@ html.js-reveal .reveal.is-visible {
 }
 
 .filter-search-wrap {
-  flex: 1 1 260px;
-  max-width: 380px;
+  flex: 1 1 300px;
+  max-width: 480px;
 }
 
 .filter-search {
   width: 100%;
-  min-height: 36px;
-  padding: 7px 12px;
+  min-height: 40px;
+  padding: 9px 14px;
   border-radius: 6px;
-  background: rgba(11, 14, 19, 0.78);
-  border: 1px solid var(--border-subtle);
+  background: rgba(11, 14, 19, 0.82);
+  border: 1px solid var(--border-strong);
   color: var(--ink-primary);
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 13px;
   transition: border-color 0.16s ease;
 }
 
@@ -1188,7 +1200,7 @@ html.js-reveal .reveal.is-visible {
   }
 }
 
-@media (max-width: 780px) {
+@media (max-width: 860px) {
   .nav-toggle {
     display: inline-flex;
   }
@@ -1352,7 +1364,7 @@ html.js-reveal .reveal.is-visible {
   }
 }
 
-@media (pointer: coarse) and (min-width: 781px) {
+@media (pointer: coarse) and (min-width: 861px) {
   .matrix-wrap {
     background: rgba(13, 17, 25, 0.86);
     backdrop-filter: none;
@@ -1368,6 +1380,10 @@ html.js-reveal .reveal.is-visible {
   html.js-reveal .reveal {
     opacity: 1;
     transform: none;
+  }
+
+  [data-subpage-parallax] {
+    transform: none !important;
   }
 
   .mascot-float,

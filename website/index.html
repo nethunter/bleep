@@ -15,7 +15,7 @@
     />
     <meta
       property="og:image"
-      content="https://bleep.hml.tech/assets/og-card.png?v=20261212-6"
+      content="https://bleep.hml.tech/assets/og-card.png?v=20261213-4"
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://bleep.hml.tech/" />
@@ -24,16 +24,16 @@
       rel="icon"
       type="image/png"
       sizes="64x64"
-      href="assets/favicon.png?v=20261212-6"
+      href="assets/favicon.png?v=20261213-4"
     />
     <link
       rel="icon"
       type="image/svg+xml"
-      href="assets/favicon.svg?v=20261212-6"
+      href="assets/favicon.svg?v=20261213-4"
     />
     <link
       rel="apple-touch-icon"
-      href="assets/apple-touch-icon.png?v=20261212-6"
+      href="assets/apple-touch-icon.png?v=20261213-4"
     />
     <link
       rel="preload"
@@ -49,17 +49,17 @@
       type="font/woff2"
       crossorigin
     />
-    <link rel="stylesheet" href="assets/fonts/fonts.css?v=20261212-6" />
-    <link rel="stylesheet" href="styles.css?v=20261212-6" />
-    <script type="module" src="app.js?v=20261212-6"></script>
+    <link rel="stylesheet" href="assets/fonts/fonts.css?v=20261213-4" />
+    <link rel="stylesheet" href="styles.css?v=20261213-4" />
+    <script type="module" src="app.js?v=20261213-4"></script>
   </head>
   <body>
-    <a class="skip-link" href="#story-live-region">Skip to story controls</a>
+    <a class="skip-link" href="#demo-sequence">Skip to studio demo</a>
 
     <div class="stage-loader" id="stage-loader" aria-hidden="true">
       <img
         class="loader-logo"
-        src="assets/brand/bleep-logo.webp?v=20261212-6"
+        src="assets/brand/bleep-logo.webp?v=20261213-4"
         width="960"
         height="295"
         alt="Ble(e)p"
@@ -75,22 +75,71 @@
         inert
       >
         <img
-          src="assets/brand/bleep-logo.webp?v=20261212-6"
+          src="assets/brand/bleep-logo.webp?v=20261213-4"
           width="960"
           height="295"
           alt="Ble(e)p"
         />
       </button>
       <div class="header-actions">
-        <div class="header-quick-links" data-header-links inert>
-          <a class="btn btn-secondary" href="#compatibility-matrix"
-            >Compatibility</a
-          >
-          <a class="btn btn-secondary" href="#live-demo">Live Demo</a>
-          <a class="btn btn-primary" href="#contribute-build"
-            >Build &amp; Contribute</a
-          >
-        </div>
+        <nav class="desktop-toc" data-desktop-toc aria-label="Page sections">
+          <div class="desktop-toc-links">
+            <span
+              class="desktop-toc-indicator"
+              data-toc-indicator
+              aria-hidden="true"
+            ></span>
+            <button
+              type="button"
+              class="desktop-toc-link"
+              data-scroll-p="0.00"
+              data-toc-section="cover"
+            >
+              Cover
+            </button>
+            <a
+              class="desktop-toc-link"
+              href="#demo-sequence"
+              data-toc-section="demo-sequence"
+              >Studio</a
+            >
+            <a
+              class="desktop-toc-link"
+              href="#demo-hardware"
+              data-toc-section="demo-hardware"
+              >3D</a
+            >
+            <a
+              class="desktop-toc-link"
+              href="#demo-light"
+              data-toc-section="demo-light"
+              >Light UI</a
+            >
+            <a
+              class="desktop-toc-link"
+              href="#problem-solution"
+              data-toc-section="problem-solution"
+              >Why Ble(e)p</a
+            >
+            <a
+              class="desktop-toc-link"
+              href="#supported-gear"
+              data-toc-section="supported-gear"
+              >Gear</a
+            >
+            <a
+              class="desktop-toc-link"
+              href="#contribute-build"
+              data-toc-section="contribute-build"
+              >Build</a
+            >
+          </div>
+          <div class="desktop-toc-ext-wrap">
+            <a class="desktop-toc-ext" href="compatibility.html"
+              >Devices &#x2197;</a
+            >
+          </div>
+        </nav>
 
         <div class="toc-wrap" data-toc-wrap>
           <button
@@ -124,73 +173,16 @@
             hidden
           >
             <div class="toc-group">
-              <p class="toc-group-label">Studio Story</p>
+              <p class="toc-group-label">Screens 1 to 7</p>
               <button
                 type="button"
                 class="toc-item"
                 data-scroll-p="0.00"
                 data-toc-scene="1"
               >
-                <span>Overview</span>
+                <span>Cover</span>
                 <span class="toc-tag">Intro</span>
               </button>
-              <button
-                type="button"
-                class="toc-item"
-                data-scroll-p="0.24"
-                data-toc-scene="2"
-              >
-                <span>One-Person Studio</span>
-                <span class="toc-tag">Sequences</span>
-              </button>
-              <button
-                type="button"
-                class="toc-item"
-                data-scroll-p="0.42"
-                data-toc-scene="3"
-              >
-                <span>On-Cue Control</span>
-                <span class="toc-tag">Lights</span>
-              </button>
-              <button
-                type="button"
-                class="toc-item"
-                data-scroll-p="0.61"
-                data-toc-scene="4"
-              >
-                <span>Gear Ecosystem</span>
-                <span class="toc-tag">Brands</span>
-              </button>
-              <button
-                type="button"
-                class="toc-item"
-                data-scroll-p="0.79"
-                data-toc-scene="5"
-              >
-                <span>Pocket Hardware</span>
-                <span class="toc-tag">BLE</span>
-              </button>
-              <button
-                type="button"
-                class="toc-item"
-                data-scroll-p="0.96"
-                data-toc-scene="6"
-              >
-                <span>Open-Source DIY</span>
-                <span class="toc-tag">Hardware</span>
-              </button>
-            </div>
-
-            <div class="toc-group">
-              <p class="toc-group-label">Demos, Gear &amp; Build</p>
-              <a
-                class="toc-item"
-                href="#problem-solution"
-                data-toc-section="problem-solution"
-              >
-                <span>Problem &amp; Solution</span>
-                <span class="toc-tag">Overview</span>
-              </a>
               <a
                 class="toc-item"
                 href="#demo-sequence"
@@ -204,16 +196,32 @@
                 href="#demo-hardware"
                 data-toc-section="demo-hardware"
               >
-                <span>3D Enclosure &amp; Light UI</span>
-                <span class="toc-tag">Interactive</span>
+                <span>Spin 3D Device</span>
+                <span class="toc-tag">CAD</span>
               </a>
               <a
                 class="toc-item"
-                href="#compatibility-matrix"
-                data-toc-section="compatibility-matrix"
+                href="#demo-light"
+                data-toc-section="demo-light"
               >
-                <span>Compatibility Matrix (24)</span>
-                <span class="toc-tag">0.4.0</span>
+                <span>240x240 Light Control</span>
+                <span class="toc-tag">Touchscreen</span>
+              </a>
+              <a
+                class="toc-item"
+                href="#problem-solution"
+                data-toc-section="problem-solution"
+              >
+                <span>Problem &amp; Solution</span>
+                <span class="toc-tag">Overview</span>
+              </a>
+              <a
+                class="toc-item"
+                href="#supported-gear"
+                data-toc-section="supported-gear"
+              >
+                <span>Supported Gear</span>
+                <span class="toc-tag">24 models</span>
               </a>
               <a
                 class="toc-item"
@@ -229,8 +237,14 @@
               </a>
             </div>
 
+            <div class="toc-group">
+              <a class="toc-item" href="compatibility.html">
+                <span>Devices &#x2197;</span>
+                <span class="toc-tag">24 models</span>
+              </a>
+            </div>
+
             <div class="toc-footer-links">
-              <a class="toc-util" href="compatibility.html">Standalone Matrix</a>
               <a
                 class="toc-util"
                 href="downloads/bleep-instruction-manual.pdf"
@@ -250,11 +264,11 @@
 
       <div class="stage" id="stage">
         <div class="stage-16x9" id="stage-16x9">
-          <div class="scene-group" data-scene="1">
+          <div class="scene-group is-active" data-scene="1">
             <img
               class="layer layer-scene"
               data-layer="s1-scene"
-              src="assets/layers/s1-scene-3840.webp?v=20261212-6"
+              src="assets/layers/s1-scene-3840.webp?v=20261213-4"
               width="3840"
               height="2160"
               alt="Nocturnal indie film soundstage lit by a warm tungsten Fresnel key light illuminating a cinema camera and director chair"
@@ -262,7 +276,7 @@
             <img
               class="cover-logo"
               data-cover-logo
-              src="assets/brand/bleep-logo.webp?v=20261212-6"
+              src="assets/brand/bleep-logo.webp?v=20261213-4"
               width="960"
               height="295"
               alt="Ble(e)p"
@@ -274,7 +288,7 @@
             <img
               class="layer layer-mid"
               data-layer="s1-mid"
-              src="assets/layers/s1-mid-3840.webp?v=20261212-6"
+              src="assets/layers/s1-mid-3840.webp?v=20261213-4"
               width="3840"
               height="2160"
               alt=""
@@ -283,7 +297,7 @@
             <img
               class="layer layer-near"
               data-layer="s1-near"
-              src="assets/layers/s1-near-3840.webp?v=20261212-6"
+              src="assets/layers/s1-near-3840.webp?v=20261213-4"
               width="3840"
               height="2160"
               alt=""
@@ -295,7 +309,7 @@
             <img
               class="layer layer-scene"
               data-layer="s2-scene"
-              src="assets/layers/s2-scene-3840.webp?v=20261212-6"
+              src="assets/layers/s2-scene-3840.webp?v=20261213-4"
               width="3840"
               height="2160"
               decoding="async"
@@ -304,7 +318,7 @@
             <img
               class="layer layer-mid"
               data-layer="s2-mid"
-              src="assets/layers/s2-mid-3840.webp?v=20261212-6"
+              src="assets/layers/s2-mid-3840.webp?v=20261213-4"
               width="3840"
               height="2160"
               decoding="async"
@@ -314,7 +328,7 @@
             <img
               class="layer layer-near"
               data-layer="s2-near"
-              src="assets/layers/s2-near-3840.webp?v=20261212-6"
+              src="assets/layers/s2-near-3840.webp?v=20261213-4"
               width="3840"
               height="2160"
               decoding="async"
@@ -323,22 +337,11 @@
             />
           </div>
 
-          <img
-            class="layer layer-wipe"
-            data-layer="w1-wipe"
-            src="assets/layers/w1-wipe-3840.webp?v=20261212-6"
-            width="3840"
-            height="2160"
-            decoding="async"
-            alt=""
-            aria-hidden="true"
-          />
-
           <div class="scene-group" data-scene="3" aria-hidden="true">
             <img
               class="layer layer-scene"
               data-layer="s3-scene"
-              src="assets/layers/s3-scene-3840.webp?v=20261212-6"
+              src="assets/layers/s3-scene-3840.webp?v=20261213-4"
               width="3840"
               height="2160"
               decoding="async"
@@ -347,7 +350,7 @@
             <img
               class="layer layer-mid"
               data-layer="s3-mid"
-              src="assets/layers/s3-mid-3840.webp?v=20261212-6"
+              src="assets/layers/s3-mid-3840.webp?v=20261213-4"
               width="3840"
               height="2160"
               decoding="async"
@@ -357,7 +360,7 @@
             <img
               class="layer layer-near"
               data-layer="s3-near"
-              src="assets/layers/s3-near-3840.webp?v=20261212-6"
+              src="assets/layers/s3-near-3840.webp?v=20261213-4"
               width="3840"
               height="2160"
               decoding="async"
@@ -366,22 +369,11 @@
             />
           </div>
 
-          <img
-            class="layer layer-wipe"
-            data-layer="w2-wipe"
-            src="assets/layers/w2-wipe-3840.webp?v=20261212-6"
-            width="3840"
-            height="2160"
-            decoding="async"
-            alt=""
-            aria-hidden="true"
-          />
-
           <div class="scene-group" data-scene="4" aria-hidden="true">
             <img
               class="layer layer-scene"
               data-layer="s4-scene"
-              src="assets/layers/s4-scene-3840.webp?v=20261212-6"
+              src="assets/layers/s4-scene-3840.webp?v=20261213-4"
               width="3840"
               height="2160"
               decoding="async"
@@ -390,7 +382,7 @@
             <img
               class="layer layer-mid"
               data-layer="s4-mid"
-              src="assets/layers/s4-mid-3840.webp?v=20261212-6"
+              src="assets/layers/s4-mid-3840.webp?v=20261213-4"
               width="3840"
               height="2160"
               decoding="async"
@@ -400,7 +392,7 @@
             <img
               class="layer layer-near"
               data-layer="s4-near"
-              src="assets/layers/s4-near-3840.webp?v=20261212-6"
+              src="assets/layers/s4-near-3840.webp?v=20261213-4"
               width="3840"
               height="2160"
               decoding="async"
@@ -409,32 +401,11 @@
             />
           </div>
 
-          <img
-            class="layer layer-wipe"
-            data-layer="w3-door-left"
-            src="assets/layers/w3-door-left-3840.webp?v=20261212-6"
-            width="3840"
-            height="2160"
-            decoding="async"
-            alt=""
-            aria-hidden="true"
-          />
-          <img
-            class="layer layer-wipe"
-            data-layer="w3-door-right"
-            src="assets/layers/w3-door-right-3840.webp?v=20261212-6"
-            width="3840"
-            height="2160"
-            decoding="async"
-            alt=""
-            aria-hidden="true"
-          />
-
           <div class="scene-group" data-scene="5" aria-hidden="true">
             <img
               class="layer layer-scene"
               data-layer="s5-scene"
-              src="assets/layers/s5-scene-3840.webp?v=20261212-6"
+              src="assets/layers/s5-scene-3840.webp?v=20261213-4"
               width="3840"
               height="2160"
               decoding="async"
@@ -443,7 +414,7 @@
             <img
               class="layer layer-mid"
               data-layer="s5-mid"
-              src="assets/layers/s5-mid-3840.webp?v=20261212-6"
+              src="assets/layers/s5-mid-3840.webp?v=20261213-4"
               width="3840"
               height="2160"
               decoding="async"
@@ -453,7 +424,7 @@
             <img
               class="layer layer-near"
               data-layer="s5-near"
-              src="assets/layers/s5-near-3840.webp?v=20261212-6"
+              src="assets/layers/s5-near-3840.webp?v=20261213-4"
               width="3840"
               height="2160"
               decoding="async"
@@ -462,22 +433,11 @@
             />
           </div>
 
-          <img
-            class="layer layer-wipe"
-            data-layer="w4-wipe"
-            src="assets/layers/w4-wipe-3840.webp?v=20261212-6"
-            width="3840"
-            height="2160"
-            decoding="async"
-            alt=""
-            aria-hidden="true"
-          />
-
           <div class="scene-group" data-scene="6" aria-hidden="true">
             <img
               class="layer layer-scene"
               data-layer="s6-scene"
-              src="assets/layers/s6-scene-3840.webp?v=20261212-6"
+              src="assets/layers/s6-scene-3840.webp?v=20261213-4"
               width="3840"
               height="2160"
               decoding="async"
@@ -486,7 +446,7 @@
             <img
               class="layer layer-mid"
               data-layer="s6-mid"
-              src="assets/layers/s6-mid-3840.webp?v=20261212-6"
+              src="assets/layers/s6-mid-3840.webp?v=20261213-4"
               width="3840"
               height="2160"
               decoding="async"
@@ -496,7 +456,7 @@
             <img
               class="layer layer-near"
               data-layer="s6-near"
-              src="assets/layers/s6-near-3840.webp?v=20261212-6"
+              src="assets/layers/s6-near-3840.webp?v=20261213-4"
               width="3840"
               height="2160"
               decoding="async"
@@ -504,104 +464,16 @@
               aria-hidden="true"
             />
           </div>
-
-          <img
-            class="layer layer-wipe"
-            data-layer="w5-wipe"
-            src="assets/layers/w5-wipe-3840.webp?v=20261212-6"
-            width="3840"
-            height="2160"
-            decoding="async"
-            alt=""
-            aria-hidden="true"
-          />
         </div>
 
         <div class="stage-hub-veil" data-hub-veil aria-hidden="true"></div>
-
-        <div class="story-copy" id="story-live-region" tabindex="-1">
-          <section
-            class="chapter-copy chapter-copy-2"
-            data-chapter="2"
-            aria-label="Studio sequences"
-            inert
-          >
-            <h2>Stop juggling five apps between takes.</h2>
-            <p>
-              Solo shoots break down when you cross the room for lights, unlock
-              a phone for cameras, and guess if audio is rolling. Ble(e)p chains
-              your gear into one 16-step sequence so a single button press cues
-              the whole set from your mark.
-            </p>
-          </section>
-
-          <section
-            class="chapter-copy chapter-copy-3"
-            data-chapter="3"
-            aria-label="Direct light control"
-            inert
-          >
-            <h2>Tune studio lights right from the screen.</h2>
-            <p>
-              Swipe the 1.28-inch round touchscreen to dial Kelvin,
-              green-magenta tint, hue, and brightness across amaran, Aputure,
-              and Zhiyun fixtures over one shared Bluetooth mesh link. Every
-              look is remembered for your next sequence.
-            </p>
-          </section>
-
-          <section
-            class="chapter-copy chapter-copy-4"
-            data-chapter="4"
-            aria-label="Hardware compatibility"
-            inert
-          >
-            <h2>One remote across brands. Tested model by model.</h2>
-            <p>
-              Controls Canon, GoPro, Insta360, DJI Osmo, phones, amaran,
-              Aputure, Zhiyun, Tascam Portacapture X8, iFootage Shark Nano II,
-              and Home Assistant. No brand-wide promises: every model lists
-              exact tested evidence and open gates.
-            </p>
-          </section>
-
-          <section
-            class="chapter-copy chapter-copy-5"
-            data-chapter="5"
-            aria-label="Local reliability"
-            inert
-          >
-            <h2>Local Bluetooth control. Built for real takes.</h2>
-            <p>
-              Zero cloud accounts, zero subscriptions, and Wi-Fi stays off
-              during shoots. A physical side button, full-bezel crimson tally
-              ring, take timer, haptics, and Cut Guard protect a rolling take
-              when you cannot look down.
-            </p>
-          </section>
-
-          <section
-            class="chapter-copy chapter-copy-6"
-            data-chapter="6"
-            aria-label="Open-source DIY build"
-            inert
-          >
-            <h2>Free open firmware. Printable shell. Yours to hack.</h2>
-            <p>
-              Ble(e)p is a community DIY hardware project built around an
-              off-the-shelf Elecrow CrowPanel 1.28-inch ESP32-C3 and 3D-printed
-              shells. Scroll down for the live interactive demo, supported gear,
-              build steps, and how to contribute.
-            </p>
-          </section>
-        </div>
       </div>
 
       <button
         type="button"
         class="scroll-cue"
         data-scroll-cue
-        aria-label="Scroll down to explore the studio story and interactive demos"
+        aria-label="Scroll down to explore the studio demo and hardware"
       >
         <svg
           class="scroll-cue-icon"
@@ -620,383 +492,188 @@
 
       <div class="product-hub" id="product-hub">
         <section
-          class="hub-section hub-intro"
-          id="problem-solution"
-          aria-labelledby="problem-solution-title"
+          class="studio-demo studio-screen"
+          id="demo-sequence"
+          data-demo
+          data-step="0"
+          aria-labelledby="demo-sequence-title"
         >
-          <div class="hub-container">
-            <p class="hub-kicker" data-arrive>
-              <span class="live-dot" aria-hidden="true"></span>THE PROBLEM &amp;
-              SOLUTION
-            </p>
-            <div class="intro-banner" data-arrive>
-              <div class="mascot-stage" data-hub-parallax aria-hidden="true">
-                <div class="mascot-rings">
-                  <i></i><i></i><i></i>
+          <div class="seq-canvas-16x9">
+            <img
+              class="seq-illus seq-illus-0"
+              src="assets/sequence/seq-step-0.webp?v=20261213-4"
+              width="1920"
+              height="1080"
+              alt="Studio set on standby with Ivory Ble(e)p controller, softboxes off, camera idle, and audio recorder dark"
+            />
+            <img
+              class="seq-illus seq-illus-1"
+              src="assets/sequence/seq-step-1.webp?v=20261213-4"
+              width="1920"
+              height="1080"
+              decoding="async"
+              alt="Studio LED softboxes lit in warm tungsten over the walnut desk and Ble(e)p controller"
+            />
+            <img
+              class="seq-illus seq-illus-2"
+              src="assets/sequence/seq-step-2.webp?v=20261213-4"
+              width="1920"
+              height="1080"
+              decoding="async"
+              alt="Canon mirrorless cinema camera rolling with red REC tally LED, lit flip screen, and Ble(e)p crimson ring"
+            />
+            <img
+              class="seq-illus seq-illus-3"
+              src="assets/sequence/seq-step-3.webp?v=20261213-5"
+              width="1920"
+              height="1080"
+              decoding="async"
+              alt="Tascam field audio recorder illuminated with live VU meter bars and REC indicator alongside active lights and camera"
+            />
+
+            <div class="seq-hotspot-anchor">
+              <button
+                type="button"
+                class="seq-device-hotspot"
+                data-play-demo
+                aria-pressed="false"
+                aria-label="Press Ble(e)p's orange physical button to start studio sequence"
+              >
+                <span class="seq-hotspot-ripple" aria-hidden="true"></span>
+                <span class="seq-hotspot-halo" aria-hidden="true"></span>
+                <span class="seq-hotspot-core" aria-hidden="true"></span>
+              </button>
+              <div
+                class="seq-hotspot-callout"
+                data-hotspot-callout
+                aria-hidden="true"
+              >
+                <div class="seq-hotspot-callout-copy">
+                  <strong data-hotspot-title>Press Ble(e)p's button</strong>
+                  <small data-hotspot-sub>Start studio sequence</small>
                 </div>
-                <img
-                  class="mascot-float"
-                  src="assets/brand/bleep-mascot.webp?v=20261212-6"
-                  width="320"
-                  height="316"
-                  alt=""
-                />
-              </div>
-              <div class="intro-copy">
-                <p class="acrostic-line">
-                  Bluetooth Low Energy Equipment Panel
-                </p>
-                <h2 id="problem-solution-title">
-                  Built for the solo filmmaker running the whole room.
-                </h2>
-                <p>
-                  Instead of balancing three vendor apps, walking behind the
-                  camera to tap record, and wondering whether the field audio
-                  actually started, Ble(e)p pairs your lights, cameras, audio
-                  recorder, and motion slider into one handheld ESP32-C3 cue.
-                </p>
+                <svg
+                  class="seq-hotspot-arrow"
+                  viewBox="0 0 28 24"
+                  width="26"
+                  height="22"
+                  aria-hidden="true"
+                >
+                  <path d="M3 4 Q16 5 23 19" />
+                  <path d="M16 17 L23.5 19.5 L24.5 11.5" />
+                </svg>
               </div>
             </div>
+          </div>
 
-            <div class="contrast-grid">
-              <article class="contrast-card contrast-before" data-arrive>
-                <h3>The solo-studio shuffle</h3>
-                <ul>
-                  <li>
-                    Cross the studio to power key and accent lights one fixture
-                    at a time.
-                  </li>
-                  <li>
-                    Unlock your phone, switch between vendor apps, and hope BLE
-                    wakes up before talent cools off.
-                  </li>
-                  <li>
-                    Walk back to your mark unsure if the audio recorder or
-                    slider actually started rolling.
-                  </li>
-                </ul>
-              </article>
-              <article class="contrast-card contrast-after" data-arrive>
-                <h3>One handheld cue with Ble(e)p</h3>
-                <ul>
-                  <li>
-                    Hold one pocket-sized 118 x 48 x 19 mm controller at your
-                    mark.
-                  </li>
-                  <li>
-                    Press the tactile side button once to run up to 16 steps of
-                    lights, cameras, audio, and motion in order.
-                  </li>
-                  <li>
-                    Read a full-bezel crimson tally ring, take timer, and
-                    device-confirmed status at a glance.
-                  </li>
-                </ul>
-              </article>
+          <div class="seq-edge-top">
+            <div class="seq-edge-meta">
+              <h2 id="demo-sequence-title" class="seq-edge-kicker">
+                THE ONE-PERSON STUDIO
+              </h2>
+              <span class="seq-state-pill" data-seq-state>STANDBY</span>
             </div>
+            <p class="seq-edge-caption">
+              <span class="scene-caption-dot" aria-hidden="true"></span>
+              <span data-scene-caption>Your next take starts here.</span>
+            </p>
+          </div>
 
-            <dl class="spec-strip" data-arrive>
-              <div>
-                <dt>118 x 48 x 19 mm</dt>
-                <dd>Compact 3D-printed stadium capsule</dd>
-              </div>
-              <div>
-                <dt>4 BLE transport groups</dt>
-                <dd>Simultaneous hardware control groups</dd>
-              </div>
-              <div>
-                <dt>24 saved devices</dt>
-                <dd>Stored locally on the controller</dd>
-              </div>
-              <div>
-                <dt>16-step sequences</dt>
-                <dd>Timed waits, waves, and Stop cues</dd>
-              </div>
-              <div>
-                <dt>Apache 2.0 open source</dt>
-                <dd>Firmware, CAD, and protocol docs</dd>
-              </div>
-            </dl>
+          <div class="seq-edge-bottom">
+            <div class="seq-bottom-deck">
+              <div class="seq-control-bar" role="group" aria-label="Sequence steps">
+                <button
+                  type="button"
+                  class="seq-step-pill seq-step-lights"
+                  data-scene-step="1"
+                  aria-pressed="false"
+                >
+                  <img
+                    class="seq-step-icon"
+                    src="assets/brand/icon-lights.webp?v=20261213-4"
+                    width="256"
+                    height="256"
+                    alt=""
+                    aria-hidden="true"
+                  />
+                  <span class="seq-step-label">Set the lights</span>
+                  <span class="seq-node-telemetry">3200K · 72%</span>
+                </button>
 
-            <div
-              class="brand-strip-hub"
-              data-arrive
-              aria-label="Equipment brands supported by Ble(e)p"
-            >
-              <div class="equipment-logos">
-                <span
-                  class="equipment-logo logo-canon"
-                  role="img"
-                  aria-label="Canon"
-                ></span>
-                <span
-                  class="equipment-logo logo-amaran"
-                  role="img"
-                  aria-label="amaran"
-                ></span>
-                <span
-                  class="equipment-logo logo-insta360"
-                  role="img"
-                  aria-label="Insta360"
-                ></span>
-                <span
-                  class="equipment-logo logo-tascam"
-                  role="img"
-                  aria-label="Tascam"
-                ></span>
-                <span
-                  class="equipment-logo logo-ifootage"
-                  role="img"
-                  aria-label="iFootage"
-                ></span>
-                <span
-                  class="equipment-logo logo-gopro"
-                  role="img"
-                  aria-label="GoPro"
-                ></span>
+                <button
+                  type="button"
+                  class="seq-step-pill seq-step-camera"
+                  data-scene-step="2"
+                  aria-pressed="false"
+                >
+                  <img
+                    class="seq-step-icon"
+                    src="assets/brand/icon-cameras.webp?v=20261213-4"
+                    width="256"
+                    height="256"
+                    alt=""
+                    aria-hidden="true"
+                  />
+                  <span class="seq-step-label">Roll the camera</span>
+                  <span class="seq-node-telemetry">REC TALLY</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="seq-step-pill seq-step-audio"
+                  data-scene-step="3"
+                  aria-pressed="false"
+                >
+                  <img
+                    class="seq-step-icon"
+                    src="assets/brand/icon-recorders.webp?v=20261213-4"
+                    width="256"
+                    height="256"
+                    alt=""
+                    aria-hidden="true"
+                  />
+                  <span class="seq-step-label">Bring in the sound</span>
+                  <span class="seq-node-right">
+                    <span class="seq-vu" aria-hidden="true">
+                      <i></i><i></i><i></i><i></i><i></i><i></i>
+                    </span>
+                    <span class="seq-node-telemetry">CH 1-2</span>
+                  </span>
+                </button>
               </div>
-              <p class="brand-strip-caption">
-                Manufacturer marks identify compatible studio equipment and do
-                not imply endorsement.
-              </p>
+              <button
+                type="button"
+                class="btn btn-primary seq-launch-btn"
+                data-launch-sequence
+              >
+                Launch sequence
+              </button>
             </div>
+            <p class="sr-only" data-demo-status aria-live="polite">
+              Illustration ready. Press Ble(e)p's orange button or choose a step.
+            </p>
+            <p class="demo-footnote">
+              Steps fire in order with timed waits rather than frame-level
+              genlock; available actions depend on your exact gear.
+            </p>
           </div>
         </section>
 
         <section
-          class="hub-section hub-demos"
-          id="live-demo"
-          aria-labelledby="live-demo-title"
+          class="hub-section hub-hardware-screen"
+          id="demo-hardware"
+          aria-labelledby="demo-hardware-title"
         >
           <div class="hub-container">
-            <p class="hub-kicker" data-arrive>
-              <span class="live-dot" aria-hidden="true"></span>INTERACTIVE
-              STUDIO LAB
-            </p>
-            <div class="section-heading" data-arrive>
-              <h2 id="live-demo-title">
-                Try the studio sequence, 3D CAD shell, and round touchscreen.
-              </h2>
-              <p>
-                Interactive previews below mirror Ble(e)p's 0.4.0 firmware UI,
-                actual enclosure STL geometry, and 240x240 light controls.
-              </p>
-            </div>
-
-            <div
-              class="studio-demo"
-              id="demo-sequence"
-              data-demo
-              data-step="0"
-              data-arrive
-            >
-              <div class="demo-toolbar">
-                <span>THE ONE-PERSON STUDIO</span>
-                <span class="demo-label">CINEMA SEQUENCE DIRECTOR</span>
-              </div>
-              <div class="studio-scene">
-                <div class="seq-illus-stage">
-                  <img
-                    class="seq-illus seq-illus-0"
-                    src="assets/sequence/seq-step-0.webp?v=20261212-6"
-                    width="1920"
-                    height="1080"
-                    alt="Studio set on standby with Ivory Ble(e)p controller, softboxes off, camera idle, and audio recorder dark"
-                  />
-                  <img
-                    class="seq-illus seq-illus-1"
-                    src="assets/sequence/seq-step-1.webp?v=20261212-6"
-                    width="1920"
-                    height="1080"
-                    decoding="async"
-                    alt="Studio LED softboxes lit in warm tungsten over the walnut desk and Ble(e)p controller"
-                  />
-                  <img
-                    class="seq-illus seq-illus-2"
-                    src="assets/sequence/seq-step-2.webp?v=20261212-6"
-                    width="1920"
-                    height="1080"
-                    decoding="async"
-                    alt="Canon mirrorless cinema camera rolling with red REC tally LED, lit flip screen, and Ble(e)p crimson ring"
-                  />
-                  <img
-                    class="seq-illus seq-illus-3"
-                    src="assets/sequence/seq-step-3.webp?v=20261212-6"
-                    width="1920"
-                    height="1080"
-                    decoding="async"
-                    alt="Tascam field audio recorder illuminated with live VU meter bars and REC indicator alongside active lights and camera"
-                  />
-                </div>
-
-                <div class="seq-hud-nodes">
-                  <button
-                    type="button"
-                    class="seq-node seq-node-lights"
-                    data-node-step="1"
-                    aria-pressed="false"
-                  >
-                    <span class="seq-node-icon" aria-hidden="true">
-                      <img
-                        class="icon-3d"
-                        src="assets/brand/icon-lights.webp?v=20261212-6"
-                        width="256"
-                        height="256"
-                        alt=""
-                      />
-                    </span>
-                    <span class="seq-node-text">
-                      <strong>Studio Lights</strong>
-                      <small>amaran &amp; Sidus Mesh</small>
-                    </span>
-                    <span class="seq-node-telemetry" data-node-telemetry="1">
-                      3200K · 72%
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    class="seq-node seq-node-camera"
-                    data-node-step="2"
-                    aria-pressed="false"
-                  >
-                    <span class="seq-node-icon" aria-hidden="true">
-                      <img
-                        class="icon-3d"
-                        src="assets/brand/icon-cameras.webp?v=20261212-6"
-                        width="256"
-                        height="256"
-                        alt=""
-                      />
-                    </span>
-                    <span class="seq-node-text">
-                      <strong>Camera</strong>
-                      <small>Canon EOS R6 II</small>
-                    </span>
-                    <span class="seq-node-telemetry" data-node-telemetry="2">
-                      REC TALLY
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    class="seq-node seq-node-audio"
-                    data-node-step="3"
-                    aria-pressed="false"
-                  >
-                    <span class="seq-node-icon" aria-hidden="true">
-                      <img
-                        class="icon-3d"
-                        src="assets/brand/icon-recorders.webp?v=20261212-6"
-                        width="256"
-                        height="256"
-                        alt=""
-                      />
-                    </span>
-                    <span class="seq-node-text">
-                      <strong>Audio Recorder</strong>
-                      <small>Tascam Portacapture X8</small>
-                    </span>
-                    <span class="seq-node-right">
-                      <span class="seq-vu" aria-hidden="true">
-                        <i></i><i></i><i></i><i></i><i></i><i></i>
-                      </span>
-                      <span class="seq-node-telemetry" data-node-telemetry="3">
-                        CH 1-2
-                      </span>
-                    </span>
-                  </button>
-                </div>
-
-                <div class="seq-hud-bottom">
-                  <div class="seq-hud-controller">
-                    <div class="seq-bezel-wrap">
-                      <div class="seq-bezel">
-                        <img
-                          class="seq-screen seq-screen-ready"
-                          src="assets/screens/sequence-ready.png?v=20261212-6"
-                          width="240"
-                          height="240"
-                          alt="Ble(e)p sequence ready screen"
-                        />
-                        <img
-                          class="seq-screen seq-screen-running"
-                          src="assets/screens/sequence-running.png?v=20261212-6"
-                          width="240"
-                          height="240"
-                          alt="Ble(e)p sequence running screen with red tally ring"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        class="seq-side-trigger"
-                        data-play-trigger
-                        aria-label="Press physical side button to cue or pause sequence"
-                        title="Press side button"
-                      >
-                        <span class="sr-only">Side cue button</span>
-                      </button>
-                    </div>
-                    <span class="seq-state-pill" data-seq-state>STANDBY</span>
-                  </div>
-
-                  <div class="scene-caption">
-                    <span class="scene-caption-dot" aria-hidden="true"></span>
-                    <span data-scene-caption>Your next take starts here.</span>
-                  </div>
-                </div>
-              </div>
-              <div class="demo-bottom">
-                <div class="demo-steps" role="group" aria-label="Sequence steps">
-                  <button
-                    type="button"
-                    data-scene-step="1"
-                    aria-pressed="false"
-                  >
-                    Set the lights
-                  </button>
-                  <button
-                    type="button"
-                    data-scene-step="2"
-                    aria-pressed="false"
-                  >
-                    Roll the camera
-                  </button>
-                  <button
-                    type="button"
-                    data-scene-step="3"
-                    aria-pressed="false"
-                  >
-                    Bring in the sound
-                  </button>
-                </div>
-                <button class="btn btn-primary" type="button" data-play-demo>
-                  Play the sequence
-                </button>
-              </div>
-              <p class="sr-only" data-demo-status aria-live="polite">
-                Illustration ready. Play the sequence or choose a step.
-              </p>
-              <p class="demo-footnote">
-                Steps fire in order with timed waits rather than frame-level
-                genlock; available actions depend on your exact gear.
-              </p>
-            </div>
-
-            <div
-              class="hardware-showcase"
-              id="demo-hardware"
-              data-arrive
-              aria-labelledby="demo-hardware-title"
-            >
+            <div class="hardware-showcase" data-arrive>
               <div class="hardware-info">
                 <p class="hub-kicker">
-                  <span class="live-dot" aria-hidden="true"></span>INTERACTIVE 3D
+                  INTERACTIVE 3D
                   HARDWARE
                 </p>
-                <h3 id="demo-hardware-title">
+                <h2 id="demo-hardware-title">
                   Spin the real printable enclosure.
-                </h3>
+                </h2>
                 <p class="hardware-desc">
                   Actual CAD geometry (118.1 x 48.1 x 18.9 mm) with 5 filament
                   finishes, 3 side-button colors, drag or keyboard rotation, and
@@ -1189,7 +866,7 @@
                 <div class="model-wrap" data-model-wrap>
                   <img
                     class="model-poster"
-                    src="assets/device-poster.svg?v=20261212-6"
+                    src="assets/device-poster.svg?v=20261213-4"
                     alt="Ble(e)p ivory handheld enclosure, round touchscreen showing a studio sequence, and orange side button"
                     width="480"
                     height="800"
@@ -1197,13 +874,16 @@
                 </div>
               </div>
             </div>
+          </div>
+        </section>
 
-            <div
-              class="light-showcase"
-              id="demo-light"
-              data-arrive
-              aria-labelledby="demo-light-title"
-            >
+        <section
+          class="hub-section hub-light-screen"
+          id="demo-light"
+          aria-labelledby="demo-light-title"
+        >
+          <div class="hub-container">
+            <div class="light-showcase" data-arrive>
               <div class="light-stage-open">
                 <div class="touch-playground" data-light-playground>
                   <div class="touch-orbit" data-light-orbit>
@@ -1362,12 +1042,12 @@
               </div>
               <div class="light-info">
                 <p class="hub-kicker">
-                  <span class="live-dot" aria-hidden="true"></span>240x240 ROUND
+                  240x240 ROUND
                   TOUCHSCREEN
                 </p>
-                <h3 id="demo-light-title">
+                <h2 id="demo-light-title">
                   Dial lighting looks directly on the panel.
-                </h3>
+                </h2>
                 <p class="light-desc">
                   Switch CCT and RGB modes, adjust Kelvin, green-magenta tint,
                   hue wheel angle, saturation, and brightness, or toggle power.
@@ -1379,13 +1059,157 @@
         </section>
 
         <section
+          class="hub-section hub-intro"
+          id="problem-solution"
+          aria-labelledby="problem-solution-title"
+        >
+          <div class="hub-container">
+            <p class="hub-kicker" data-arrive>
+              THE PROBLEM &amp;
+              SOLUTION
+            </p>
+            <div class="intro-banner" data-arrive>
+              <div class="mascot-stage" data-hub-parallax aria-hidden="true">
+                <div class="mascot-rings">
+                  <i></i><i></i><i></i>
+                </div>
+                <img
+                  class="mascot-float"
+                  src="assets/brand/bleep-mascot.webp?v=20261213-4"
+                  width="320"
+                  height="316"
+                  alt=""
+                />
+              </div>
+              <div class="intro-copy">
+                <p class="acrostic-line">
+                  Bluetooth Low Energy Equipment Panel
+                </p>
+                <h2 id="problem-solution-title">
+                  Built for the solo filmmaker running the whole room.
+                </h2>
+                <p>
+                  Instead of balancing three vendor apps, walking behind the
+                  camera to tap record, and wondering whether the field audio
+                  actually started, Ble(e)p pairs your lights, cameras, audio
+                  recorder, and motion slider into one handheld ESP32-C3 cue.
+                </p>
+              </div>
+            </div>
+
+            <div class="contrast-grid">
+              <article class="contrast-card contrast-before" data-arrive>
+                <h3>The solo-studio shuffle</h3>
+                <ul>
+                  <li>
+                    Cross the studio to power key and accent lights one fixture
+                    at a time.
+                  </li>
+                  <li>
+                    Unlock your phone, switch between vendor apps, and hope BLE
+                    wakes up before talent cools off.
+                  </li>
+                  <li>
+                    Walk back to your mark unsure if the audio recorder or
+                    slider actually started rolling.
+                  </li>
+                </ul>
+              </article>
+              <article class="contrast-card contrast-after" data-arrive>
+                <h3>One handheld cue with Ble(e)p</h3>
+                <ul>
+                  <li>
+                    Hold one pocket-sized 118 x 48 x 19 mm controller at your
+                    mark.
+                  </li>
+                  <li>
+                    Press the tactile side button once to run up to 16 steps of
+                    lights, cameras, audio, and motion in order.
+                  </li>
+                  <li>
+                    Read a full-bezel crimson tally ring, take timer, and
+                    device-confirmed status at a glance.
+                  </li>
+                </ul>
+              </article>
+            </div>
+
+            <dl class="spec-strip" data-arrive>
+              <div>
+                <dt>118 x 48 x 19 mm</dt>
+                <dd>Compact 3D-printed stadium capsule</dd>
+              </div>
+              <div>
+                <dt>4 BLE transport groups</dt>
+                <dd>Simultaneous hardware control groups</dd>
+              </div>
+              <div>
+                <dt>24 saved devices</dt>
+                <dd>Stored locally on the controller</dd>
+              </div>
+              <div>
+                <dt>16-step sequences</dt>
+                <dd>Timed waits, waves, and Stop cues</dd>
+              </div>
+              <div>
+                <dt>Apache 2.0 open source</dt>
+                <dd>Firmware, CAD, and protocol docs</dd>
+              </div>
+            </dl>
+
+            <div
+              class="brand-strip-hub"
+              data-arrive
+              aria-label="Equipment brands supported by Ble(e)p"
+            >
+              <div class="equipment-logos">
+                <span
+                  class="equipment-logo logo-canon"
+                  role="img"
+                  aria-label="Canon"
+                ></span>
+                <span
+                  class="equipment-logo logo-amaran"
+                  role="img"
+                  aria-label="amaran"
+                ></span>
+                <span
+                  class="equipment-logo logo-insta360"
+                  role="img"
+                  aria-label="Insta360"
+                ></span>
+                <span
+                  class="equipment-logo logo-tascam"
+                  role="img"
+                  aria-label="Tascam"
+                ></span>
+                <span
+                  class="equipment-logo logo-ifootage"
+                  role="img"
+                  aria-label="iFootage"
+                ></span>
+                <span
+                  class="equipment-logo logo-gopro"
+                  role="img"
+                  aria-label="GoPro"
+                ></span>
+              </div>
+              <p class="brand-strip-caption">
+                Manufacturer marks identify compatible studio equipment and do
+                not imply endorsement.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section
           class="hub-section hub-gear"
           id="supported-gear"
           aria-labelledby="supported-gear-title"
         >
           <div class="hub-container">
             <p class="hub-kicker" data-arrive>
-              <span class="live-dot" aria-hidden="true"></span>COMPATIBLE
+              COMPATIBLE
               HARDWARE
             </p>
             <div class="section-heading" data-arrive>
@@ -1404,7 +1228,7 @@
                 <div class="gear-card-icon" data-hub-parallax>
                   <img
                     class="icon-3d"
-                    src="assets/brand/icon-cameras.webp?v=20261212-6"
+                    src="assets/brand/icon-cameras.webp?v=20261213-4"
                     width="256"
                     height="256"
                     alt=""
@@ -1429,7 +1253,7 @@
                 <div class="gear-card-icon" data-hub-parallax>
                   <img
                     class="icon-3d"
-                    src="assets/brand/icon-lights.webp?v=20261212-6"
+                    src="assets/brand/icon-lights.webp?v=20261213-4"
                     width="256"
                     height="256"
                     alt=""
@@ -1453,7 +1277,7 @@
                 <div class="gear-card-icon" data-hub-parallax>
                   <img
                     class="icon-3d"
-                    src="assets/brand/icon-recorders.webp?v=20261212-6"
+                    src="assets/brand/icon-recorders.webp?v=20261213-4"
                     width="256"
                     height="256"
                     alt=""
@@ -1476,7 +1300,7 @@
                 <div class="gear-card-icon" data-hub-parallax>
                   <img
                     class="icon-3d"
-                    src="assets/brand/icon-motion.webp?v=20261212-6"
+                    src="assets/brand/icon-motion.webp?v=20261213-4"
                     width="256"
                     height="256"
                     alt=""
@@ -1499,7 +1323,7 @@
                 <div class="gear-card-icon" data-hub-parallax>
                   <img
                     class="icon-3d"
-                    src="assets/brand/icon-switches.webp?v=20261212-6"
+                    src="assets/brand/icon-switches.webp?v=20261213-4"
                     width="256"
                     height="256"
                     alt=""
@@ -1521,736 +1345,52 @@
               </article>
             </div>
 
-            <section
-              class="compat-embedded"
+            <div
+              class="compat-launch-card"
               id="compatibility-matrix"
               aria-labelledby="compat-matrix-title"
               data-arrive
             >
-              <div class="compat-matrix-head">
+              <div class="compat-launch-head">
                 <div>
                   <h3 id="compat-matrix-title">
-                    0.4.0 model-by-model compatibility matrix
+                    Search the 0.4.0 compatibility matrix
                   </h3>
                   <p>
-                    Snapshot: 1 December 2026 (firmware 0.4.0). The repository
-                    documentation remains the source of truth as firmware and
-                    hardware evidence evolve.
+                    Explore all 24 exact hardware entries, verified evidence,
+                    known limits, and open test gates in the standalone matrix.
                   </p>
                 </div>
-                <a class="btn btn-secondary" href="compatibility.html"
-                  >Open standalone matrix</a
-                >
+                <span class="evidence-pill pill-supported">24 tested paths</span>
               </div>
-
-              <dl class="compat-legend">
-                <div>
-                  <dt>
-                    <i class="status-dot status-current" aria-hidden="true"></i
-                    >Supported
-                  </dt>
-                  <dd>
-                    An operator-approved working path on the exact named model;
-                    stated limitations can still apply.
-                  </dd>
-                </div>
-                <div>
-                  <dt>
-                    <i class="status-dot status-verified" aria-hidden="true"></i
-                    >Verified bounded
-                  </dt>
-                  <dd>
-                    The named behavior was observed on the exact named hardware,
-                    with remaining gates stated.
-                  </dd>
-                </div>
-                <div>
-                  <dt>
-                    <i
-                      class="status-dot status-experimental"
-                      aria-hidden="true"
-                    ></i
-                    >Experimental
-                  </dt>
-                  <dd>
-                    Code exists, but model coverage or real-hardware validation
-                    is incomplete.
-                  </dd>
-                </div>
-                <div>
-                  <dt>
-                    <i class="status-dot status-research" aria-hidden="true"></i
-                    >Research / later
-                  </dt>
-                  <dd>No generally usable saved-device path is claimed yet.</dd>
-                </div>
-              </dl>
 
               <div
-                class="matrix-toolbar"
-                data-compat-filters
-                hidden
-                role="region"
-                aria-label="Filter device compatibility matrix"
+                class="compat-quick-search"
+                role="search"
+                aria-label="Search compatible gear"
               >
-                <div class="filter-groups">
-                  <div
-                    class="filter-group"
-                    role="group"
-                    aria-label="Filter by category"
-                  >
-                    <span class="filter-group-label">Gear</span>
-                    <button
-                      class="filter-chip"
-                      type="button"
-                      data-filter-category="all"
-                      aria-pressed="true"
-                    >
-                      All
-                    </button>
-                    <button
-                      class="filter-chip"
-                      type="button"
-                      data-filter-category="camera"
-                      aria-pressed="false"
-                    >
-                      <img
-                        class="filter-chip-icon"
-                        src="assets/brand/icon-cameras.webp?v=20261212-6"
-                        width="20"
-                        height="20"
-                        alt=""
-                        aria-hidden="true"
-                      />
-                      Cameras
-                    </button>
-                    <button
-                      class="filter-chip"
-                      type="button"
-                      data-filter-category="light"
-                      aria-pressed="false"
-                    >
-                      <img
-                        class="filter-chip-icon"
-                        src="assets/brand/icon-lights.webp?v=20261212-6"
-                        width="20"
-                        height="20"
-                        alt=""
-                        aria-hidden="true"
-                      />
-                      Lights
-                    </button>
-                    <button
-                      class="filter-chip"
-                      type="button"
-                      data-filter-category="motion"
-                      aria-pressed="false"
-                    >
-                      <img
-                        class="filter-chip-icon"
-                        src="assets/brand/icon-motion.webp?v=20261212-6"
-                        width="20"
-                        height="20"
-                        alt=""
-                        aria-hidden="true"
-                      />
-                      Motion
-                    </button>
-                    <button
-                      class="filter-chip"
-                      type="button"
-                      data-filter-category="audio"
-                      aria-pressed="false"
-                    >
-                      <img
-                        class="filter-chip-icon"
-                        src="assets/brand/icon-recorders.webp?v=20261212-6"
-                        width="20"
-                        height="20"
-                        alt=""
-                        aria-hidden="true"
-                      />
-                      Audio
-                    </button>
-                    <button
-                      class="filter-chip"
-                      type="button"
-                      data-filter-category="network"
-                      aria-pressed="false"
-                    >
-                      <img
-                        class="filter-chip-icon"
-                        src="assets/brand/icon-switches.webp?v=20261212-6"
-                        width="20"
-                        height="20"
-                        alt=""
-                        aria-hidden="true"
-                      />
-                      Local network
-                    </button>
-                  </div>
-
-                  <div
-                    class="filter-group"
-                    role="group"
-                    aria-label="Filter by evidence level"
-                  >
-                    <span class="filter-group-label">Status</span>
-                    <button
-                      class="filter-chip"
-                      type="button"
-                      data-filter-status="all"
-                      aria-pressed="true"
-                    >
-                      All statuses
-                    </button>
-                    <button
-                      class="filter-chip"
-                      type="button"
-                      data-filter-status="current"
-                      aria-pressed="false"
-                    >
-                      Supported
-                    </button>
-                    <button
-                      class="filter-chip"
-                      type="button"
-                      data-filter-status="verified"
-                      aria-pressed="false"
-                    >
-                      Verified bounded
-                    </button>
-                    <button
-                      class="filter-chip"
-                      type="button"
-                      data-filter-status="experimental"
-                      aria-pressed="false"
-                    >
-                      Experimental
-                    </button>
-                    <button
-                      class="filter-chip"
-                      type="button"
-                      data-filter-status="research"
-                      aria-pressed="false"
-                    >
-                      Research / later
-                    </button>
-                  </div>
-                </div>
-
-                <div class="filter-controls-bottom">
-                  <input
-                    class="filter-search"
-                    type="search"
-                    data-filter-search
-                    placeholder="Search brand, model, or protocol..."
-                    aria-label="Search compatible gear"
-                  />
-                  <p class="filter-count" data-filter-count aria-live="polite">
-                    Showing 24 of 24 entries
-                  </p>
-                </div>
-              </div>
-
-              <div class="matrix-empty" data-filter-empty hidden>
-                <p>
-                  No hardware entries match that combination of gear, status,
-                  and search query.
-                </p>
-                <button
-                  class="btn btn-secondary"
-                  type="button"
-                  data-filter-reset
+                <label class="sr-only" for="compat-jump-search"
+                  >Search compatible gear</label
                 >
-                  Show all 24 entries
+                <input
+                  id="compat-jump-search"
+                  class="filter-search"
+                  type="search"
+                  data-compat-jump-input
+                  placeholder="Search model, brand, or protocol (e.g. Canon, amaran, Tascam)..."
+                />
+                <button
+                  class="btn btn-primary"
+                  type="button"
+                  data-compat-jump-btn
+                >
+                  Search matrix
                 </button>
+                <a class="btn btn-secondary" href="compatibility.html"
+                  >Browse all 24 compatible models</a
+                >
               </div>
-
-              <div class="matrix-wrap" data-matrix-wrap>
-                <table class="compat-matrix">
-                  <caption class="sr-only">
-                    Device compatibility, observed behavior, and remaining checks
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Device / path</th>
-                      <th scope="col">Evidence</th>
-                      <th scope="col">What works</th>
-                      <th scope="col">Open boundary</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr data-category="motion" data-status="current">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Motion</span>iFootage Shark
-                        Nano II
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-current">Supported</span>
-                      </td>
-                      <td data-label="What works">
-                        Pair/reconnect, battery, keypoints A-H, manual movement,
-                        timing, loop/direction, and run control.
-                      </td>
-                      <td data-label="Open boundary">
-                        Movement must be physically observed; protocol ACKs
-                        alone are not proof.
-                      </td>
-                    </tr>
-                    <tr data-category="camera" data-status="current">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Camera · BR-E1 mode</span
-                        >Canon EOS R6 Mark II / III
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-current">Supported</span>
-                      </td>
-                      <td data-label="What works">
-                        Bonded pairing, reconnect, and stateless movie-record
-                        trigger through Canon Trigger.
-                      </td>
-                      <td data-label="Open boundary">
-                        No recording-state readback. EOS R6 is not claimed.
-                      </td>
-                    </tr>
-                    <tr data-category="camera" data-status="verified">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family"
-                          >Camera · smartphone mode</span
-                        >Canon EOS R6 Mark II / III
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-verified"
-                          >Supported (bounded)</span
-                        >
-                      </td>
-                      <td data-label="What works">
-                        Explicit movie Start/Stop, camera-reported recording
-                        state, auto-naming, automatic or trigger-button wake,
-                        and explicit power-down.
-                      </td>
-                      <td data-label="Open boundary">
-                        Forget/re-pair and coexistence gates remain; Wi-Fi/CCAPI
-                        handoff remains blocked.
-                      </td>
-                    </tr>
-                    <tr data-category="camera" data-status="current">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Camera · GPS Remote</span
-                        >Insta360 X3
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-current">Supported</span>
-                      </td>
-                      <td data-label="What works">
-                        Operator-approved operation through Ble(e)p’s GPS Remote
-                        path.
-                      </td>
-                      <td data-label="Open boundary">
-                        Complete reconnect, power, and coexistence coverage
-                        remains open.
-                      </td>
-                    </tr>
-                    <tr data-category="camera" data-status="current">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Camera · GPS Remote</span
-                        >Insta360 X4
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-current">Supported</span>
-                      </td>
-                      <td data-label="What works">
-                        Operator-approved operation through Ble(e)p’s GPS Remote
-                        path.
-                      </td>
-                      <td data-label="Open boundary">
-                        Complete reconnect, power, and coexistence coverage
-                        remains open.
-                      </td>
-                    </tr>
-                    <tr data-category="camera" data-status="current">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Camera · GPS Remote</span
-                        >Insta360 X4 Air
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-current">Supported</span>
-                      </td>
-                      <td data-label="What works">
-                        Operator-approved operation through Ble(e)p’s GPS Remote
-                        path.
-                      </td>
-                      <td data-label="Open boundary">
-                        Complete reconnect, power, and coexistence coverage
-                        remains open.
-                      </td>
-                    </tr>
-                    <tr data-category="camera" data-status="current">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Camera · GPS Remote</span
-                        >Insta360 X5
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-current">Supported</span>
-                      </td>
-                      <td data-label="What works">
-                        Pairing, initial state, Start/Stop, reported recording
-                        state, shutdown, and physical wake.
-                      </td>
-                      <td data-label="Open boundary">
-                        Fresh verification of returning wake-address routing
-                        remains open.
-                      </td>
-                    </tr>
-                    <tr data-category="camera" data-status="experimental">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Camera · Mini Remote</span
-                        >Insta360 X5 / X6
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-experimental"
-                          >Experimental</span
-                        >
-                      </td>
-                      <td data-label="What works">
-                        Exact Insta360 Mini Remote advertising, 0x55 state
-                        handling, shutdown (CAMERA OFF), and ORBIT wake.
-                      </td>
-                      <td data-label="Open boundary">
-                        X6 Start/Stop and status panel run plus X5 Mini and GO
-                        Ultra hardware checks remain open.
-                      </td>
-                    </tr>
-                    <tr data-category="camera" data-status="verified">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Camera</span>DJI Osmo Action
-                        5 Pro
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-verified"
-                          >Supported (bounded)</span
-                        >
-                      </td>
-                      <td data-label="What works">
-                        On-panel first-pair code, explicit Start/Stop, and
-                        camera-originated recording status.
-                      </td>
-                      <td data-label="Open boundary">
-                        Reconnect after Sleep/power-off, forget/re-pair, and
-                        coexistence cycles remain open.
-                      </td>
-                    </tr>
-                    <tr data-category="camera" data-status="verified">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Camera</span>DJI Osmo 360
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-verified"
-                          >Supported (bounded)</span
-                        >
-                      </td>
-                      <td data-label="What works">
-                        On-panel first-pair code, explicit Start/Stop, and
-                        camera-originated recording status.
-                      </td>
-                      <td data-label="Open boundary">
-                        Reconnect after Sleep/power-off, forget/re-pair, and
-                        coexistence cycles remain open.
-                      </td>
-                    </tr>
-                    <tr
-                      id="phone-pixel-evidence"
-                      data-category="camera"
-                      data-status="verified"
-                    >
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Camera · phone shutter</span
-                        >Google Pixel 9
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-verified"
-                          >Verified bounded</span
-                        >
-                      </td>
-                      <td data-label="What works">
-                        Bonded reconnect and BLE HID volume-up shutter in a
-                        mixed sequence.
-                      </td>
-                      <td data-label="Open boundary">
-                        Other phone models and multi-phone verification remain
-                        open.
-                      </td>
-                    </tr>
-                    <tr
-                      id="phones"
-                      data-category="camera"
-                      data-status="experimental"
-                    >
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Camera · phone shutter</span
-                        >iPhone · Samsung Galaxy · OnePlus · Xiaomi / Redmi ·
-                        other Google Pixel models
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-experimental"
-                          >Experimental</span
-                        >
-                      </td>
-                      <td data-label="What works">
-                        The existing Phone Camera mode sends a Bluetooth
-                        volume-up key. Keep the camera app open and set its
-                        volume button to take a photo. Camera-setting guides:
-                        <a
-                          href="https://support.apple.com/en-ie/guide/iphone/-iph263472f78/ios"
-                          >Apple</a
-                        >
-                        ·
-                        <a
-                          href="https://www.samsung.com/us/support/answer/ANS10001353/"
-                          >Samsung</a
-                        >
-                        ·
-                        <a
-                          href="https://service.oneplus.com/content/dam/support/user-manuals/common/OnePlus_9RT_5G_User_Manual_EN.pdf"
-                          >OnePlus</a
-                        >
-                        ·
-                        <a
-                          href="https://www.mi.com/ph/support/faq/details/KA-503450/"
-                          >Redmi</a
-                        >.
-                      </td>
-                      <td data-label="Open boundary">
-                        These families still need Ble(e)p pairing, reconnect,
-                        and shutter testing. A working built-in volume key does
-                        not confirm Bluetooth shutter compatibility. Recording
-                        state is not reported back.
-                      </td>
-                    </tr>
-                    <tr data-category="audio" data-status="verified">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Recorder · AK-BT1</span
-                        >Tascam Portacapture X8
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-verified"
-                          >Supported (bounded)</span
-                        >
-                      </td>
-                      <td data-label="What works">
-                        Explicit record Start/Stop, recorder-confirmed state,
-                        and state restoration after reconnect.
-                      </td>
-                      <td data-label="Open boundary">
-                        Battery, media, mixer, and untested sibling Portacapture
-                        models remain open.
-                      </td>
-                    </tr>
-                    <tr data-category="network" data-status="verified">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Local network</span>Home
-                        Assistant entities
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-verified"
-                          >Mixed sequence verified</span
-                        >
-                      </td>
-                      <td data-label="What works">
-                        Four selected lights, switches, input booleans, buttons,
-                        scenes, or scripts over local HTTP/WebSocket.
-                      </td>
-                      <td data-label="Open boundary">
-                        All six domains end-to-end, HTTP/WS auth recovery, and
-                        10-cycle teardown heap soak remain open.
-                      </td>
-                    </tr>
-                    <tr data-category="camera" data-status="current">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family"
-                          >Camera · Open GoPro BLE</span
-                        >GoPro MAX2
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-current">Supported</span>
-                      </td>
-                      <td data-label="What works">
-                        Bonded pairing, explicit Start/Stop, confirmed recording
-                        state, Sleep, physical or trigger-button wake,
-                        reconnect, and post-boot Ready.
-                      </td>
-                      <td data-label="Open boundary">
-                        Camera-button recording state sync, forget/re-pair,
-                        multi-GoPro, coexistence, and other GoPro models remain
-                        open.
-                      </td>
-                    </tr>
-                    <tr data-category="light" data-status="verified">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Light · amaran</span>Ray 60c
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-verified"
-                          >Supported (bounded)</span
-                        >
-                      </td>
-                      <td data-label="What works">
-                        Unified Aputure Light controls and per-node power/look
-                        routing.
-                      </td>
-                      <td data-label="Open boundary">
-                        Recovery, 4-fixture unicast isolation, and soak gates
-                        remain open.
-                      </td>
-                    </tr>
-                    <tr data-category="light" data-status="verified">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Light · amaran</span>Ace 25c
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-verified"
-                          >Supported (bounded)</span
-                        >
-                      </td>
-                      <td data-label="What works">
-                        First-time setup, exact identity, per-node power/look
-                        routing, RGB, and power confirmation.
-                      </td>
-                      <td data-label="Open boundary">
-                        4-fixture unicast isolation, color confirmation,
-                        fallback, and soak remain open.
-                      </td>
-                    </tr>
-                    <tr data-category="light" data-status="verified">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Light · Aputure</span>MC
-                        Pro
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-verified"
-                          >Supported (bounded)</span
-                        >
-                      </td>
-                      <td data-label="What works">
-                        First-time setup, exact identity, per-node power/look
-                        routing, RGB, and power confirmation.
-                      </td>
-                      <td data-label="Open boundary">
-                        4-fixture unicast isolation, color confirmation,
-                        fallback, and soak remain open.
-                      </td>
-                    </tr>
-                    <tr data-category="light" data-status="verified">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Light · Aputure</span>MT
-                        Pro
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-verified"
-                          >Supported (bounded)</span
-                        >
-                      </td>
-                      <td data-label="What works">
-                        First-time setup and unified Aputure Light controls are
-                        physically verified.
-                      </td>
-                      <td data-label="Open boundary">
-                        Current firmware labels it MC Pro; UUID-prefix MT/MC Pro
-                        split, recovery, and soak remain open.
-                      </td>
-                    </tr>
-                    <tr data-category="light" data-status="experimental">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family"
-                          >Light candidates · amaran</span
-                        >Pano 60c / Pano 120c
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-experimental">Candidate</span>
-                      </td>
-                      <td data-label="What works">
-                        Unified Aputure Light control and routing support is
-                        intended.
-                      </td>
-                      <td data-label="Open boundary">
-                        These exact fixtures have not passed their hardware
-                        gates.
-                      </td>
-                    </tr>
-                    <tr data-category="light" data-status="experimental">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Light</span>Zhiyun MOLUS
-                        X100 / X60RGB
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-experimental"
-                          >Experimental</span
-                        >
-                      </td>
-                      <td data-label="What works">
-                        Bench-verified X100 power, 100 K CCT, and brightness
-                        with read-back confirmation; X60RGB adds RGB/HSI over
-                        the shared cross-brand mesh gateway.
-                      </td>
-                      <td data-label="Open boundary">
-                        Second same-model selector allocation, non-gateway
-                        drop/fallback, and soak gates remain open.
-                      </td>
-                    </tr>
-                    <tr data-category="camera" data-status="experimental">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Camera candidates</span
-                        >Insta360 GO 3 / GO Ultra
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-experimental"
-                          >Candidate / probe</span
-                        >
-                      </td>
-                      <td data-label="What works">
-                        Separate catalog targets preserve room for
-                        model-specific research.
-                      </td>
-                      <td data-label="Open boundary">
-                        GPS Remote compatibility and shutter behavior are not
-                        established.
-                      </td>
-                    </tr>
-                    <tr data-category="camera" data-status="research">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Camera</span>Sony
-                        RMT-P1BT-compatible
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-research">Research</span>
-                      </td>
-                      <td data-label="What works">
-                        Capture-required onboarding identifies the intended
-                        research boundary.
-                      </td>
-                      <td data-label="Open boundary">
-                        No savable driver or camera test yet.
-                      </td>
-                    </tr>
-                    <tr data-category="audio" data-status="research">
-                      <th scope="row" data-label="Device / path">
-                        <span class="device-family">Recorder</span>Deity PR4
-                      </th>
-                      <td data-label="Evidence">
-                        <span class="status status-research">Later</span>
-                      </td>
-                      <td data-label="What works">
-                        No supported control path is claimed.
-                      </td>
-                      <td data-label="Open boundary">
-                        Transport and protocol research have not started.
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </section>
+            </div>
           </div>
         </section>
 
@@ -2261,7 +1401,7 @@
         >
           <div class="hub-container">
             <p class="hub-kicker" data-arrive>
-              <span class="live-dot" aria-hidden="true"></span>OPEN-SOURCE BUILD
+              OPEN-SOURCE BUILD
               &amp; CONTRIBUTE
             </p>
             <div class="section-heading" data-arrive>
@@ -2280,14 +1420,14 @@
                 <div class="path-icons" data-hub-parallax aria-hidden="true">
                   <img
                     class="icon-3d"
-                    src="assets/brand/icon-devices.webp?v=20261212-6"
+                    src="assets/brand/icon-devices.webp?v=20261213-4"
                     width="256"
                     height="256"
                     alt=""
                   />
                   <img
                     class="icon-3d"
-                    src="assets/brand/icon-portal.webp?v=20261212-6"
+                    src="assets/brand/icon-portal.webp?v=20261213-4"
                     width="256"
                     height="256"
                     alt=""
@@ -2335,7 +1475,7 @@
                 <div class="path-icons" data-hub-parallax aria-hidden="true">
                   <img
                     class="icon-3d"
-                    src="assets/brand/icon-scenes.webp?v=20261212-6"
+                    src="assets/brand/icon-scenes.webp?v=20261213-4"
                     width="256"
                     height="256"
                     alt=""
@@ -2389,7 +1529,7 @@
         <section class="hub-section hub-faq" id="faq" aria-labelledby="faq-title">
           <div class="hub-container">
             <p class="hub-kicker" data-arrive>
-              <span class="live-dot" aria-hidden="true"></span>QUESTIONS &amp;
+              QUESTIONS &amp;
               ANSWERS
             </p>
             <div class="section-heading" data-arrive>
@@ -2478,7 +1618,7 @@
             <div class="footer-top">
               <a class="footer-logo" href="#main" aria-label="Ble(e)p top">
                 <img
-                  src="assets/brand/bleep-logo.webp?v=20261212-6"
+                  src="assets/brand/bleep-logo.webp?v=20261213-4"
                   width="960"
                   height="295"
                   alt="Ble(e)p"

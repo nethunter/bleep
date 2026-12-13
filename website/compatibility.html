@@ -24,16 +24,16 @@
       rel="icon"
       type="image/png"
       sizes="64x64"
-      href="assets/favicon.png?v=20261212-4"
+      href="assets/favicon.png?v=20261213-4"
     />
     <link
       rel="icon"
       type="image/svg+xml"
-      href="assets/favicon.svg?v=20261212-4"
+      href="assets/favicon.svg?v=20261213-4"
     />
     <link
       rel="apple-touch-icon"
-      href="assets/apple-touch-icon.png?v=20261212-4"
+      href="assets/apple-touch-icon.png?v=20261213-4"
     />
     <link
       rel="preload"
@@ -50,35 +50,68 @@
       crossorigin
     />
     <link rel="stylesheet" href="assets/fonts/fonts.css?v=20260906-1" />
-    <link rel="stylesheet" href="subpages.css?v=20261212-4" />
-    <script src="subpages.js?v=20261212-4" defer></script>
+    <link rel="stylesheet" href="subpages.css?v=20261213-4" />
+    <script src="subpages.js?v=20261213-4" defer></script>
   </head>
   <body class="compatibility-page">
     <div class="subpage-backdrop" aria-hidden="true">
-      <img
-        class="subpage-layer subpage-layer-scene"
-        src="assets/layers/s4-scene-3840.webp?v=20261212-4"
-        alt=""
-        width="3840"
-        height="2160"
-        data-subpage-layer="scene"
-      />
-      <img
-        class="subpage-layer subpage-layer-mid"
-        src="assets/layers/s4-mid-3840.webp?v=20261212-4"
-        alt=""
-        width="3840"
-        height="2160"
-        data-subpage-layer="mid"
-      />
-      <img
-        class="subpage-layer subpage-layer-near"
-        src="assets/layers/s4-near-3840.webp?v=20261212-4"
-        alt=""
-        width="3840"
-        height="2160"
-        data-subpage-layer="near"
-      />
+      <div class="subpage-stage-16x9" data-subpage-stage>
+        <div class="subpage-scene-group is-active" data-subpage-scene="4">
+          <img
+            class="subpage-layer subpage-layer-scene"
+            src="assets/layers/s4-scene-3840.webp?v=20261213-4"
+            alt=""
+            width="3840"
+            height="2160"
+            data-subpage-layer="s4-scene"
+          />
+          <img
+            class="subpage-layer subpage-layer-mid"
+            src="assets/layers/s4-mid-3840.webp?v=20261213-4"
+            alt=""
+            width="3840"
+            height="2160"
+            data-subpage-layer="s4-mid"
+          />
+          <img
+            class="subpage-layer subpage-layer-near"
+            src="assets/layers/s4-near-3840.webp?v=20261213-4"
+            alt=""
+            width="3840"
+            height="2160"
+            data-subpage-layer="s4-near"
+          />
+        </div>
+        <div class="subpage-scene-group" data-subpage-scene="6">
+          <img
+            class="subpage-layer subpage-layer-scene"
+            src="assets/layers/s6-scene-3840.webp?v=20261213-4"
+            alt=""
+            width="3840"
+            height="2160"
+            decoding="async"
+            data-subpage-layer="s6-scene"
+          />
+          <img
+            class="subpage-layer subpage-layer-mid"
+            src="assets/layers/s6-mid-3840.webp?v=20261213-4"
+            alt=""
+            width="3840"
+            height="2160"
+            decoding="async"
+            data-subpage-layer="s6-mid"
+          />
+          <img
+            class="subpage-layer subpage-layer-near"
+            src="assets/layers/s6-near-3840.webp?v=20261213-4"
+            alt=""
+            width="3840"
+            height="2160"
+            decoding="async"
+            data-subpage-layer="s6-near"
+          />
+        </div>
+      </div>
       <div class="subpage-scrim"></div>
     </div>
 
@@ -88,7 +121,7 @@
       <a class="brand" href="index.html" aria-label="Ble(e)p home"
         ><img
           class="brand-logo"
-          src="assets/brand/bleep-logo.webp?v=20261212-4"
+          src="assets/brand/bleep-logo.webp?v=20261213-4"
           alt="Ble(e)p"
           width="98"
           height="30"
@@ -109,8 +142,9 @@
         aria-label="Primary navigation"
       >
         <a href="index.html">Home</a>
-        <a href="index.html#live-demo">Live Demo</a>
-        <a href="compatibility.html" aria-current="page">Compatibility</a>
+        <a href="index.html#demo-sequence">Studio Demo</a>
+        <a href="index.html#demo-hardware">3D Hardware</a>
+        <a href="compatibility.html" aria-current="page">Devices</a>
         <a class="nav-cta" href="https://github.com/nethunter/bleep"
           >GitHub <span aria-hidden="true">↗</span></a
         >
@@ -120,10 +154,7 @@
     <main class="subpage-main" id="main" tabindex="-1">
       <section class="compat-hero">
         <div class="compat-intro reveal">
-          <p class="eyebrow">
-            <span class="live-dot" aria-hidden="true"></span> Device
-            compatibility / model by model
-          </p>
+          <p class="eyebrow">Device compatibility / model by model</p>
           <h1>Compatibility,<br /><em>without the asterisk.</em></h1>
           <p>
             “Implemented” is not the same as “tested on your exact device.” This
@@ -134,6 +165,7 @@
         <div
           class="compat-summary reveal"
           data-delay="1"
+          data-subpage-parallax
           aria-label="Compatibility summary"
         >
           <div>
@@ -255,7 +287,7 @@
               >
                 <img
                   class="filter-chip-icon"
-                  src="assets/brand/icon-cameras.webp?v=20261212-4"
+                  src="assets/brand/icon-cameras.webp?v=20261213-4"
                   alt=""
                   width="20"
                   height="20"
@@ -271,7 +303,7 @@
               >
                 <img
                   class="filter-chip-icon"
-                  src="assets/brand/icon-lights.webp?v=20261212-4"
+                  src="assets/brand/icon-lights.webp?v=20261213-4"
                   alt=""
                   width="20"
                   height="20"
@@ -287,7 +319,7 @@
               >
                 <img
                   class="filter-chip-icon"
-                  src="assets/brand/icon-motion.webp?v=20261212-4"
+                  src="assets/brand/icon-motion.webp?v=20261213-4"
                   alt=""
                   width="20"
                   height="20"
@@ -303,7 +335,7 @@
               >
                 <img
                   class="filter-chip-icon"
-                  src="assets/brand/icon-recorders.webp?v=20261212-4"
+                  src="assets/brand/icon-recorders.webp?v=20261213-4"
                   alt=""
                   width="20"
                   height="20"
@@ -319,7 +351,7 @@
               >
                 <img
                   class="filter-chip-icon"
-                  src="assets/brand/icon-switches.webp?v=20261212-4"
+                  src="assets/brand/icon-switches.webp?v=20261213-4"
                   alt=""
                   width="20"
                   height="20"
@@ -850,7 +882,7 @@
               untested. Ble(e)p keeps those boundaries visible so you can decide
               what belongs in your studio.
             </p>
-            <div class="compat-contrib-box">
+            <div class="compat-contrib-box info-panel" data-subpage-parallax>
               <p class="compat-contrib-title">Help close an open gate</p>
               <p>
                 Have one of these cameras, lights, or recorders on your bench?
@@ -859,7 +891,7 @@
                 Deity PR4.
               </p>
             </div>
-            <div class="closing-actions">
+            <div class="closing-actions subpage-cta" data-subpage-parallax>
               <a
                 class="button button-primary"
                 href="https://github.com/nethunter/bleep/blob/main/CONTRIBUTING.md"
@@ -890,7 +922,7 @@
         <a class="brand" href="#main" aria-label="Ble(e)p home"
           ><img
             class="brand-logo"
-            src="assets/brand/bleep-logo.webp?v=20261212-4"
+            src="assets/brand/bleep-logo.webp?v=20261213-4"
             alt="Ble(e)p"
             width="98"
             height="30"
@@ -905,7 +937,7 @@
         <nav aria-label="Footer navigation">
           <a href="https://github.com/nethunter/bleep">GitHub ↗</a
           ><a href="https://www.youtube.com/@hml">YouTube ↗</a
-          ><a href="compatibility.html">Compatibility</a
+          ><a href="compatibility.html">Devices</a
           ><a href="downloads/bleep-instruction-manual.pdf">Owner’s guide</a
           ><a
             href="https://github.com/nethunter/bleep/blob/main/CONTRIBUTING.md"
