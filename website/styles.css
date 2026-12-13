@@ -1477,8 +1477,8 @@ html.js.reduced-motion [data-arrive] {
 
 .seq-piece-audio {
   z-index: 3;
-  -webkit-mask-image: url("assets/sequence/mask-audio.webp?v=20261213-6");
-  mask-image: url("assets/sequence/mask-audio.webp?v=20261213-6");
+  -webkit-mask-image: url("assets/sequence/mask-audio.webp?v=20261213-17");
+  mask-image: url("assets/sequence/mask-audio.webp?v=20261213-17");
 }
 
 .seq-piece-bleep {
@@ -1530,6 +1530,11 @@ html.js.reduced-motion [data-arrive] {
   z-index: 4;
 }
 
+.seq-illus-3-spot {
+  z-index: 5;
+  transition: opacity 0.65s ease;
+}
+
 .studio-demo[data-step="1"] .seq-illus-1,
 .studio-demo[data-step="2"] .seq-illus-1,
 .studio-demo[data-step="3"] .seq-illus-1 {
@@ -1542,6 +1547,10 @@ html.js.reduced-motion [data-arrive] {
 }
 
 .studio-demo[data-step="3"] .seq-illus-3 {
+  opacity: 1;
+}
+
+.studio-demo[data-step="3"].has-audio-spotlight .seq-illus-3-spot {
   opacity: 1;
 }
 

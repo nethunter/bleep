@@ -1164,10 +1164,26 @@ if (demo) {
     }
   };
 
+  let spotlightTimer = 0;
+
+  const clearAudioSpotlight = () => {
+    clearTimeout(spotlightTimer);
+    spotlightTimer = 0;
+    demo.classList.remove("has-audio-spotlight");
+  };
+
   const showStep = (value, statusOverride = "") => {
+    clearAudioSpotlight();
     step = value;
     demo.dataset.step = String(value);
-    const stepSrc = `assets/sequence/seq-step-${value}.webp?v=20261213-6`;
+    if (value === 3 && !isReducedMotion()) {
+      demo.classList.add("has-audio-spotlight");
+      spotlightTimer = setTimeout(() => {
+        spotlightTimer = 0;
+        demo.classList.remove("has-audio-spotlight");
+      }, 1000);
+    }
+    const stepSrc = `assets/sequence/seq-step-${value}.webp?v=20261213-17`;
     seqPieceImgs.forEach((img) => {
       if (img.getAttribute("src") !== stepSrc) img.src = stepSrc;
     });
@@ -1192,6 +1208,7 @@ if (demo) {
 
   const stop = () => {
     clearTimeout(timer);
+    clearAudioSpotlight();
     playing = false;
     syncSequenceControls();
   };

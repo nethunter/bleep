@@ -80,17 +80,21 @@ Screen 2 sequence stage and flows seamlessly into the transparent 4K stage
   pieces `mask-{lights,camera,bleep,audio}.webp` synced to the active step,
   converging dead-still to `(0, 0)` across `0.94 -> 0.06` before crossfading
   `.seq-settled-stack` across `0.06 -> 0.01`, and bypassed under
-  `prefers-reduced-motion: reduce` and `html.is-screenshot`) crossfading four
-  pixel-locked `1920x1080` WebPs (`assets/sequence/seq-step-{0..3}.webp`). Pressing either the pulsing
+  `prefers-reduced-motion: reduce` and `html.is-screenshot`) crossfading
+  pixel-locked `1920x1080` WebPs (`assets/sequence/seq-step-{0..3}.webp` plus
+  transient `seq-step-3-spot.webp` featuring the real Tascam Portacapture X8). Pressing either the pulsing
   on-device orange button hotspot (`.seq-device-hotspot`, at Ble(e)p's 2 o'clock
   button with `[data-hotspot-callout]`) or the dedicated
   `[data-launch-sequence]` button toggles virtual recording ON and OFF:
   starting from `STANDBY` cascades `step 1` (`LIGHTS SET`) -> `step 2`
-  (`CAMERA ROLLING`) -> `step 3` (`RECORDING LIVE`, staying active until stopped),
+  (`CAMERA ROLLING`) -> `step 3` (`RECORDING LIVE`, illuminating the Tascam
+  Portacapture X8's 3.5-inch VU touchscreen with a `1000ms` overhead spotlight
+  via `.has-audio-spotlight` before dissolving smoothly to clean lit
+  `seq-step-3.webp` until stopped),
   while pressing either button during a take or while live immediately resets all
   gear back to `STANDBY` (`step 0`, `seq-step-0.webp`). Per-step soft overhead
   spotlights and illuminated tally/VU states are baked directly into
-  `seq-step-{1,2,3}.webp` via Nano Banana 3 (sub-pixel aligned to
+  `seq-step-{1,2}.webp` and `seq-step-3-spot.webp` via Nano Banana 3 (sub-pixel aligned to
   `seq-step-0.webp` with zero CSS cone overlays or floating device pills), and
   portrait mobile viewports pan `--seq-pan-x` per step (`66% -> 60% -> 37% ->
   79%`).
@@ -250,10 +254,11 @@ Preserved `0.4.0` marketing/fallback assets and `ui_sim` captures remain under
 remain unchanged for static/OG/WebGL-fallback usage. A website redesign does not
 regenerate `downloads/bleep-instruction-manual.pdf`.
 
-Keep asset URLs versioned (`?v=YYYYMMDD-N`, currently `styles.css?v=20261213-16`,
-`app.js?v=20261213-16`, `subpages.css?v=20261213-14`, `?v=20261213-11` on empty
-room plates, `?v=20261213-6` on sequence plates/masks/3D JS, and `?v=20261213-4`
-on shared subpage JS/assets)
+Keep asset URLs versioned (`?v=YYYYMMDD-N`, currently `styles.css?v=20261213-18`,
+`app.js?v=20261213-18`, `seq-step-3-spot.webp?v=20261213-18`, `?v=20261213-17`
+on `seq-step-{0..3}.webp` and `mask-audio.webp`, `subpages.css?v=20261213-14`,
+`?v=20261213-11` on empty room plates, `?v=20261213-6` on other sequence
+masks/3D JS, and `?v=20261213-4` on shared subpage JS/assets)
 when changing CSS, JS, fonts, brand artwork, or geometry because `firebase.json`
 serves static assets with a one-week immutable cache
 (`max-age=604800,immutable`).
